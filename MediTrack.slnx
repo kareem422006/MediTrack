@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="MediTrack.Application/MediTrack.Application.csproj" />
+    <Project Path="MediTrack.Domain/MediTrack.Domain.csproj" />
+    <Project Path="MediTrack.Infrastructure/MediTrack.Infrastructure.csproj" />
+  </Folder>
+  <Project Path="MediTrack/MediTrack.Api.csproj" />
+</Solution>

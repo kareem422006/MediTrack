@@ -1,0 +1,6 @@
+@MediTrack_HostAddress = http://localhost:5074
+
+GET {{MediTrack_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

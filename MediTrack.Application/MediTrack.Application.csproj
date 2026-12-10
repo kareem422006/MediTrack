@@ -15,9 +15,4 @@
     <ProjectReference Include="..\MediTrack.Domain\MediTrack.Domain.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Folder Include="Common\Interfaces\" />
-    <Folder Include="Features\" />
-  </ItemGroup>
-
 </Project>

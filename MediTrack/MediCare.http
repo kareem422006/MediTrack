@@ -1,6 +1,78 @@
-@MediTrack_HostAddress = http://localhost:5074
+@host = https://localhost:7190
+@email = test@example.com
+@password = Passw0rd!123
+@newPassword = NewPassw0rd!123
+@nationalId = 12345678901234
+@code = 123456
 
-GET {{MediTrack_HostAddress}}/weatherforecast/
-Accept: application/json
+### Root fallback
+GET {{host}}/
 
-###
+### Signup
+POST {{host}}/api/v1/auth/signup
+Content-Type: application/json
+
+{
+  "nationalId": "{{nationalId}}",
+  "username": "test.user",
+  "email": "{{email}}",
+  "password": "{{password}}",
+  "firstName": "Test",
+  "middleName": "A",
+  "lastName": "User",
+  "gender": "Male",
+  "birthDate": "1995-05-20",
+  "street": "1 Main St",
+  "city": "Cairo",
+  "governorate": "Cairo"
+}
+
+### Resend confirmation (optional; use the newest code received by email)
+POST {{host}}/api/v1/auth/resend-confirmation
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+### Confirm email (replace @code with the code received by email)
+POST {{host}}/api/v1/auth/confirm-email
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "code": "{{code}}"
+}
+
+### Login
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{email}}",
+  "password": "{{password}}"
+}
+
+### Refresh (uses the refreshToken cookie set by confirm-email or login)
+POST {{host}}/api/v1/auth/refresh
+
+### Logout (clears the refreshToken cookie)
+POST {{host}}/api/v1/auth/logout
+
+### Forgot password
+POST {{host}}/api/v1/auth/forgot-password
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+### Reset password (replace @code with the latest code received by email)
+POST {{host}}/api/v1/auth/reset-password
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "code": "{{code}}",
+  "newPassword": "{{newPassword}}"
+}

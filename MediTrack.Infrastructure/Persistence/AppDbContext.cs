@@ -50,6 +50,8 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<Person> People { get; set; }
 
+    public virtual DbSet<PersonAuth> PersonAuths { get; set; }
+
     public virtual DbSet<PersonPhone> PersonPhones { get; set; }
 
     public virtual DbSet<Prescription> Prescriptions { get; set; }
@@ -685,9 +687,13 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Person");
 
-            entity.HasIndex(e => e.Email, "Email_Person").IsUnique();
+            entity.HasIndex(e => e.Email, "UX_Person_Email")
+                .IsUnique()
+                .HasFilter("([Email] IS NOT NULL)");
 
-            entity.HasIndex(e => e.Username, "Username_Person").IsUnique();
+            entity.HasIndex(e => e.Username, "UX_Person_Username")
+                .IsUnique()
+                .HasFilter("([Username] IS NOT NULL)");
 
             entity.Property(e => e.NationalId)
                 .HasMaxLength(20)
@@ -718,16 +724,44 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(40)
                 .IsUnicode(false)
                 .HasColumnName("Middle_Name");
-            entity.Property(e => e.PasswordHash)
-                .HasMaxLength(50)
-                .IsUnicode(false)
-                .HasColumnName("Password_hash");
             entity.Property(e => e.Street)
                 .HasMaxLength(30)
                 .IsUnicode(false);
             entity.Property(e => e.Username)
                 .HasMaxLength(30)
                 .IsUnicode(false);
+        });
+
+        modelBuilder.Entity<PersonAuth>(entity =>
+        {
+            entity.HasKey(e => e.NationalId);
+
+            entity.ToTable("Person_Auth");
+
+            entity.Property(e => e.NationalId)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasColumnName("National_ID");
+            entity.Property(e => e.CodeExpiresAt)
+                .HasPrecision(0)
+                .HasColumnName("Code_expires_at");
+            entity.Property(e => e.CodeHash)
+                .HasMaxLength(100)
+                .IsUnicode(false)
+                .HasColumnName("Code_hash");
+            entity.Property(e => e.CodePurpose)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasColumnName("Code_purpose");
+            entity.Property(e => e.EmailConfirmed).HasColumnName("Email_confirmed");
+            entity.Property(e => e.PasswordHash)
+                .HasMaxLength(255)
+                .IsUnicode(false)
+                .HasColumnName("Password_hash");
+
+            entity.HasOne(d => d.National).WithOne(p => p.PersonAuth)
+                .HasForeignKey<PersonAuth>(d => d.NationalId)
+                .HasConstraintName("FK_Person_Auth_Person");
         });
 
         modelBuilder.Entity<PersonPhone>(entity =>

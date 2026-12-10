@@ -1,0 +1,1 @@
+﻿Scaffold-DbContext "Name=ConnectionStrings:Default" Microsoft.EntityFrameworkCore.SqlServer -OutputDir "..\MediTrack.Domain\Entities" -Namespace "MediTrack.Domain.Entities" -ContextDir "Persistence" -Context "AppDbContext" -ContextNamespace "MediTrack.Infrastructure.Persistence" -NoOnConfiguring -Force -Project MediTrack.Infrastructure -StartupProject MediTrack.Api

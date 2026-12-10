@@ -11,8 +11,6 @@ public partial class Person
 
     public string? Email { get; set; }
 
-    public string? PasswordHash { get; set; }
-
     public string Street { get; set; } = null!;
 
     public string City { get; set; } = null!;
@@ -32,6 +30,8 @@ public partial class Person
     public virtual Employee? Employee { get; set; }
 
     public virtual Patient? Patient { get; set; }
+
+    public virtual PersonAuth? PersonAuth { get; set; }
 
     public virtual ICollection<PersonPhone> PersonPhones { get; set; } = new List<PersonPhone>();
 }

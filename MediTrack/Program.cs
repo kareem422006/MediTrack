@@ -1,24 +1,38 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text;
-using MediTrack.Application;
-using MediTrack.Infrastructure;
+using MediTrack.Controllers;
+using MediTrack.Data;
+using MediTrack.Dtos;
+using MediTrack.Services;
+using MediTrack.Settings;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddApplication();
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddDbContext<AppDbContext>(o =>
+    o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+
+builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"));
+builder.Services.Configure<BrevoSettings>(builder.Configuration.GetSection("Brevo"));
+
+builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<PasswordService>();
+builder.Services.AddScoped<OtpService>();
+builder.Services.AddScoped<JwtTokenService>();
+builder.Services.AddHttpClient<BrevoEmailSender>(c =>
+    c.BaseAddress = new Uri("https://api.brevo.com/v3/"));
 
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
-
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
     {
-        o.MapInboundClaims = false; //for sub and role
+        o.MapInboundClaims = false;
         o.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
@@ -32,14 +46,12 @@ builder.Services
     });
 builder.Services.AddAuthorization();
 
-
 var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(o => o.AddPolicy("Frontend", p => p
     .WithOrigins(origins)
     .AllowAnyHeader()
     .AllowAnyMethod()
     .AllowCredentials()));
-
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
@@ -68,6 +80,31 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
+
+    // DEV ONLY - REMOVE BEFORE PRODUCTION
+    app.MapPost("/api/v1/auth/dev-sign-in-admin", async (
+        DevAdminRequest req,
+        AuthService auth,
+        IConfiguration config,
+        HttpResponse response,
+        CancellationToken ct) =>
+    {
+        var validationResults = new List<ValidationResult>();
+        if (!Validator.TryValidateObject(req, new ValidationContext(req), validationResults, validateAllProperties: true))
+        {
+            var errors = validationResults
+                .SelectMany(vr => (vr.MemberNames.Any() ? vr.MemberNames : [""]).Select(m => (m, vr.ErrorMessage ?? "Invalid value.")))
+                .GroupBy(x => x.m)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Item2).ToArray());
+            return Results.ValidationProblem(errors);
+        }
+
+        var result = await auth.DevSignInAdminAsync(req, ct);
+        var (statusCode, body) = AuthController.ResolveResponse(result, "Dev admin created and signed in.", response, config);
+        return Results.Json(body, statusCode: statusCode);
+    })
+    .AllowAnonymous()
+    .WithTags("Auth");
 }
 
 app.UseHttpsRedirection();

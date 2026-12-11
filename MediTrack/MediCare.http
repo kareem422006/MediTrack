@@ -1,78 +1,356 @@
 @host = https://localhost:7190
-@email = test@example.com
 @password = Passw0rd!123
 @newPassword = NewPassw0rd!123
-@nationalId = 12345678901234
-@code = 123456
 
-### Root fallback
+@patientNationalId = 12345678901234
+@patientEmail = myemail422006@gmail.com
+@patientCode = 839954
+
+@doctorNationalId = 22345678901234
+@doctorEmail = doctor@example.com
+@doctorCode = 123456
+
+@staffNationalId = 32345678901234
+@staffEmail = staff@example.com
+@staffCode = 123456
+
+@newAdminNationalId = 42345678901234
+@newAdminEmail = newadmin@example.com
+
+### 0. Root fallback (expected 404)
 GET {{host}}/
 
-### Signup
+### 1. Public patient signup
 POST {{host}}/api/v1/auth/signup
 Content-Type: application/json
 
 {
-  "nationalId": "{{nationalId}}",
-  "username": "test.user",
-  "email": "{{email}}",
+  "nationalId": "{{patientNationalId}}",
+  "username": "patient.user",
+  "email": "{{patientEmail}}",
   "password": "{{password}}",
   "firstName": "Test",
   "middleName": "A",
-  "lastName": "User",
+  "lastName": "Patient",
   "gender": "Male",
   "birthDate": "1995-05-20",
   "street": "1 Main St",
   "city": "Cairo",
-  "governorate": "Cairo"
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000000001" ],
+  "patient": {
+    "bloodType": "O+",
+    "emergencyContactName": "Mona Ali",
+    "emergencyContactPhone": "+201000000002",
+    "emergencyRelationship": "Sister"
+  }
 }
 
-### Resend confirmation (optional; use the newest code received by email)
-POST {{host}}/api/v1/auth/resend-confirmation
+### 2. Validation check: bad email, short password, missing field (expected 400 Bad Request)
+POST {{host}}/api/v1/auth/signup
 Content-Type: application/json
 
 {
-  "email": "{{email}}"
+  "nationalId": "11111111111111",
+  "email": "not-an-email",
+  "password": "short",
+  "firstName": "Bad",
+  "middleName": "A",
+  "lastName": "Input",
+  "gender": "Male",
+  "birthDate": "1995-05-20",
+  "street": "1 Main St",
+  "city": "Cairo"
 }
 
-### Confirm email (replace @code with the code received by email)
-POST {{host}}/api/v1/auth/confirm-email
-Content-Type: application/json
-
-{
-  "email": "{{email}}",
-  "code": "{{code}}"
-}
-
-### Login
+### 3. Unconfirmed login blocked after password check (expected 403 EmailNotConfirmed)
 POST {{host}}/api/v1/auth/login
 Content-Type: application/json
 
 {
-  "identifier": "{{email}}",
-  "password": "{{password}}"
+  "identifier": "{{patientEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
 }
 
-### Refresh (uses the refreshToken cookie set by confirm-email or login)
+### 4. Resend confirmation OTP
+POST {{host}}/api/v1/auth/resend-confirmation
+Content-Type: application/json
+
+{
+  "email": "{{patientEmail}}"
+}
+
+### 5. Confirm patient email (replace @patientCode with OTP from email)
+POST {{host}}/api/v1/auth/confirm-email
+Content-Type: application/json
+
+{
+  "email": "{{patientEmail}}",
+  "code": "{{patientCode}}"
+}
+
+### 6. Patient login (loginAs = Patient)
+# @name patientLogin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{patientEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
+}
+
+### 7. Patient-only user tries Employee login (expected 403 Forbidden)
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{patientEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+### 8. Non-admin tries to register an employee (expected 403 Forbidden)
+POST {{host}}/api/v1/auth/admin/employees
+Authorization: Bearer {{patientLogin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "99999999999999",
+  "email": "unauthorized@example.com",
+  "password": "{{password}}",
+  "firstName": "No",
+  "middleName": "A",
+  "lastName": "Access",
+  "gender": "Male",
+  "birthDate": "1990-01-01",
+  "street": "1 St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "employee": {
+    "hireDate": "2026-01-01",
+    "salary": 10000,
+    "role": "Staff",
+    "staff": {
+      "jobRole": "Nurse"
+    }
+  }
+}
+
+### 9. Dev-only admin sign-in (Development only: creates a confirmed Admin with no email confirmation & returns tokens; 404 in Production)
+# @name devAdmin
+POST {{host}}/api/v1/auth/dev-sign-in-admin
+Content-Type: application/json
+
+{
+  "nationalId": "00000000000001",
+  "username": "dev.admin",
+  "email": "dev.admin@meditrack.local",
+  "password": "{{password}}",
+  "firstName": "Dev",
+  "middleName": "System",
+  "lastName": "Admin",
+  "gender": "Male",
+  "birthDate": "1990-01-01",
+  "street": "1 Dev St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "hireDate": "2026-01-01",
+  "salary": 30000
+}
+
+### 10. Admin creates a Doctor (EmailConfirmed = false, sends OTP, no token returned)
+POST {{host}}/api/v1/auth/admin/employees
+Authorization: Bearer {{devAdmin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{doctorNationalId}}",
+  "username": "dr.sara",
+  "email": "{{doctorEmail}}",
+  "password": "{{password}}",
+  "firstName": "Sara",
+  "middleName": "M",
+  "lastName": "Ali",
+  "gender": "Female",
+  "birthDate": "1988-03-15",
+  "street": "10 Nile St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "isPatient": false,
+  "employee": {
+    "hireDate": "2024-01-10",
+    "salary": 25000,
+    "role": "Doctor",
+    "doctor": {
+      "specialization": "Cardiology",
+      "licenseNo": 987654,
+      "consultationFee": 500
+    }
+  }
+}
+
+### 11. Admin creates Staff + Patient (EmailConfirmed = false, sends OTP, no token returned)
+POST {{host}}/api/v1/auth/admin/employees
+Authorization: Bearer {{devAdmin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{staffNationalId}}",
+  "username": "nurse.omar",
+  "email": "{{staffEmail}}",
+  "password": "{{password}}",
+  "firstName": "Omar",
+  "middleName": "H",
+  "lastName": "Hassan",
+  "gender": "Male",
+  "birthDate": "1992-07-11",
+  "street": "22 Tahrir St",
+  "city": "Giza",
+  "governorate": "Giza",
+  "isPatient": true,
+  "patient": {
+    "bloodType": "A+"
+  },
+  "employee": {
+    "hireDate": "2025-02-01",
+    "salary": 12000,
+    "role": "Staff",
+    "staff": {
+      "jobRole": "Nurse"
+    }
+  }
+}
+
+### 12. Admin creates an Admin employee (EmailConfirmed = false, sends OTP, no token returned)
+POST {{host}}/api/v1/auth/admin/employees
+Authorization: Bearer {{devAdmin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{newAdminNationalId}}",
+  "username": "sys.admin2",
+  "email": "{{newAdminEmail}}",
+  "password": "{{password}}",
+  "firstName": "Nour",
+  "middleName": "K",
+  "lastName": "Samir",
+  "gender": "Female",
+  "birthDate": "1991-09-12",
+  "street": "5 Zamalek St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "employee": {
+    "hireDate": "2026-01-01",
+    "salary": 30000,
+    "role": "Admin"
+  }
+}
+
+### 13. Promote unconfirmed Doctor to Admin (expected 400 ValidationFailed)
+PUT {{host}}/api/v1/auth/admin/employees/{{doctorNationalId}}/promote-admin
+Authorization: Bearer {{devAdmin.response.body.accessToken}}
+
+### 14. Confirm Doctor email (replace @doctorCode with OTP from email)
+POST {{host}}/api/v1/auth/confirm-email
+Content-Type: application/json
+
+{
+  "email": "{{doctorEmail}}",
+  "code": "{{doctorCode}}"
+}
+
+### 15. Doctor logs in as Employee
+# @name doctorAsEmployee
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+### 16. Doctor tries logging in as Patient before registering as Patient (expected 403 Forbidden)
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
+}
+
+### 17. Logged-in Doctor also registers as a Patient
+POST {{host}}/api/v1/auth/register-patient
+Authorization: Bearer {{doctorAsEmployee.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "bloodType": "B+",
+  "emergencyContactName": "Karim Ali",
+  "emergencyContactPhone": "+201111111111",
+  "emergencyRelationship": "Brother"
+}
+
+### 18. Doctor logs in as Patient (overwrites refresh cookie & returns Patient-only token)
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
+}
+
+### 19. Admin promotes confirmed Doctor to Admin (no body, no token returned)
+PUT {{host}}/api/v1/auth/admin/employees/{{doctorNationalId}}/promote-admin
+Authorization: Bearer {{devAdmin.response.body.accessToken}}
+
+### 20. Try promoting a non-employee Patient to Admin (expected 400 ValidationFailed)
+PUT {{host}}/api/v1/auth/admin/employees/{{patientNationalId}}/promote-admin
+Authorization: Bearer {{devAdmin.response.body.accessToken}}
+
+### 21. Promoted Doctor logs in as Employee and receives token with Admin + Doctor + Employee roles
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorEmail}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+### 22. Confirm Staff+Patient email (replace @staffCode with OTP from email)
+POST {{host}}/api/v1/auth/confirm-email
+Content-Type: application/json
+
+{
+  "email": "{{staffEmail}}",
+  "code": "{{staffCode}}"
+}
+
+### 23. Refresh token (preserves loginAs mode from cookie and re-checks EmailConfirmed)
 POST {{host}}/api/v1/auth/refresh
 
-### Logout (clears the refreshToken cookie)
+### 24. Logout (clears refreshToken cookie)
 POST {{host}}/api/v1/auth/logout
 
-### Forgot password
+### 25. Forgot password
 POST {{host}}/api/v1/auth/forgot-password
 Content-Type: application/json
 
 {
-  "email": "{{email}}"
+  "email": "{{patientEmail}}"
 }
 
-### Reset password (replace @code with the latest code received by email)
+### 26. Reset password
 POST {{host}}/api/v1/auth/reset-password
 Content-Type: application/json
 
 {
-  "email": "{{email}}",
-  "code": "{{code}}",
+  "email": "{{patientEmail}}",
+  "code": "{{patientCode}}",
   "newPassword": "{{newPassword}}"
 }

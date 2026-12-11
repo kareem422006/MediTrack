@@ -13,7 +13,7 @@ public class AuthService(
     BrevoEmailSender mail,
     ILogger<AuthService> logger)
 {
-    private const int CodeMinutes = 10;
+    private const int CodeMinutes = 5;
 
     public async Task<AuthResult> CreateEmployeeByAdminAsync(
         string? callerNationalId,
@@ -50,7 +50,6 @@ public class AuthService(
         return new(AuthError.None);
     }
 
-    // Deliberate limitation: only promotes existing confirmed employees to Admin; demotion, admin removal, and Doctor/Staff role swapping are not supported.
     public async Task<AuthResult> PromoteToAdminAsync(
         string? callerNationalId,
         string targetNationalId,
@@ -186,7 +185,7 @@ public class AuthService(
         return new(AuthError.None);
     }
 
-    // DEV ONLY - REMOVE BEFORE PRODUCTION
+    // DEV ONLY
     public async Task<AuthResult> DevSignInAdminAsync(DevAdminRequest req, CancellationToken ct)
     {
         logger.LogWarning("DEV ONLY endpoint dev-sign-in-admin invoked.");

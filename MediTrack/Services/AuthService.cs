@@ -1,3 +1,4 @@
+using MediTrack.Common;
 using MediTrack.Data;
 using MediTrack.Data.Entities;
 using MediTrack.Dtos;
@@ -69,8 +70,8 @@ public class AuthService(
             return new(AuthError.ValidationFailed, Message: "Target user must already be an employee.");
 
         var auth = await db.PersonAuths.FirstOrDefaultAsync(pa => pa.NationalId == nationalId, ct);
-        if (auth is null || !auth.EmailConfirmed)
-            return new(AuthError.ValidationFailed, Message: "Target employee's email must be confirmed before promoting to admin.");
+        if (auth is null || DomainHelpers.IsAccountDeactivated(auth) || !auth.EmailConfirmed)
+            return new(AuthError.ValidationFailed, Message: "Target employee's account must be active and email-confirmed before promoting to admin.");
 
         if (await db.Admins.AnyAsync(a => a.NationalId == nationalId, ct))
             return new(AuthError.AlreadyExists, Message: "Employee is already an admin.");
@@ -107,7 +108,7 @@ public class AuthService(
         if (person is null) return;
 
         var auth = await db.PersonAuths.FirstOrDefaultAsync(a => a.NationalId == person.NationalId, ct);
-        if (auth is null || auth.EmailConfirmed) return;
+        if (auth is null || auth.EmailConfirmed || DomainHelpers.IsAccountDeactivated(auth)) return;
 
         await IssueAndSendCodeAsync(person, auth, CodePurposes.EmailConfirm, device, ct);
     }
@@ -128,6 +129,9 @@ public class AuthService(
         if (person is null) return new(AuthError.InvalidCredentials);
 
         var auth = await db.PersonAuths.FirstOrDefaultAsync(a => a.NationalId == person.NationalId, ct);
+        if (DomainHelpers.IsAccountDeactivated(auth))
+            return new(AuthError.Forbidden, Message: "This account has been deactivated.");
+
         if (auth?.PasswordHash is null || !passwords.Verify(auth.PasswordHash, req.Password))
             return new(AuthError.InvalidCredentials);
 
@@ -149,6 +153,9 @@ public class AuthService(
             return new(AuthError.InvalidCredentials);
 
         var auth = await db.PersonAuths.FirstOrDefaultAsync(a => a.NationalId == nationalId, ct);
+        if (DomainHelpers.IsAccountDeactivated(auth))
+            return new(AuthError.Forbidden, Message: "This account has been deactivated.");
+
         if (auth is null || !auth.EmailConfirmed)
             return new(AuthError.EmailNotConfirmed);
 
@@ -163,6 +170,8 @@ public class AuthService(
         if (person is null) return;
 
         var auth = await db.PersonAuths.FirstOrDefaultAsync(a => a.NationalId == person.NationalId, ct);
+        if (DomainHelpers.IsAccountDeactivated(auth)) return;
+
         if (auth is null)
         {
             auth = new PersonAuth { NationalId = person.NationalId };
@@ -347,7 +356,7 @@ public class AuthService(
         var isValidAdmin = await db.Admins.AnyAsync(a =>
             a.NationalId == callerNationalId &&
             db.Employees.Any(e => e.NationalId == a.NationalId) &&
-            db.PersonAuths.Any(pa => pa.NationalId == a.NationalId && pa.EmailConfirmed), ct);
+            db.PersonAuths.Any(pa => pa.NationalId == a.NationalId && pa.EmailConfirmed && pa.PasswordHash != null), ct);
 
         return isValidAdmin
             ? null

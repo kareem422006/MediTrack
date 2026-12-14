@@ -22,6 +22,9 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<PasswordService>();
 builder.Services.AddScoped<OtpService>();
 builder.Services.AddScoped<JwtTokenService>();
+builder.Services.AddScoped<DoctorService>();
+builder.Services.AddScoped<StaffService>();
+builder.Services.AddScoped<PatientService>();
 builder.Services.AddHttpClient<BrevoEmailSender>(c =>
     c.BaseAddress = new Uri("https://api.brevo.com/v3/"));
 

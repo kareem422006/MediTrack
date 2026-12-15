@@ -1,0 +1,442 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+@newPassword = NewPassw0rd!123
+
+# Replace tokens after logging in via MediCare.http or below
+@adminToken = REPLACE_WITH_ADMIN_ACCESS_TOKEN
+@headDoctorToken = REPLACE_WITH_HEAD_DOCTOR_ACCESS_TOKEN
+@staffToken = REPLACE_WITH_STAFF_ACCESS_TOKEN
+
+@doctorNationalId = 22345678901234
+@staffNationalId = 32345678901234
+@admin2NationalId = 42345678901234
+@patientNationalId = 12345678901234
+
+### ============================================================================
+### Admin #1 & Staff #1 — Own Profile, Contact, Password & Shifts
+### ============================================================================
+
+### View own employee profile (Admin or Staff)
+GET {{host}}/api/v1/profile/me
+Authorization: Bearer {{adminToken}}
+
+### View own shifts (Admin or Staff)
+GET {{host}}/api/v1/profile/me/shifts?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{staffToken}}
+
+### Update own contact information (Admin or Staff)
+PUT {{host}}/api/v1/profile/me/contact
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "street": "45 Maadi St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201099998888", "+201122223333" ]
+}
+
+### Change own password (Admin or Staff)
+PUT {{host}}/api/v1/profile/me/password
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "currentPassword": "{{password}}",
+  "newPassword": "{{newPassword}}",
+  "confirmNewPassword": "{{newPassword}}"
+}
+
+### ============================================================================
+### Admin #2, #3, #4, #5, #6, #8 — Employee Management & Directory
+### ============================================================================
+
+### [Admin #2] Create another Admin account
+POST {{host}}/api/v1/admin/employees/admins
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{admin2NationalId}}",
+  "username": "admin.nour",
+  "email": "admin.nour@meditrack.local",
+  "password": "{{password}}",
+  "firstName": "Nour",
+  "middleName": "K",
+  "lastName": "Samir",
+  "gender": "Female",
+  "birthDate": "1991-09-12",
+  "street": "5 Zamalek St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201001112222" ],
+  "hireDate": "2026-01-01",
+  "salary": 32000
+}
+
+### [Admin #3] Create Doctor account
+POST {{host}}/api/v1/admin/employees/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{doctorNationalId}}",
+  "username": "dr.sara",
+  "email": "dr.sara@meditrack.local",
+  "password": "{{password}}",
+  "firstName": "Sara",
+  "middleName": "M",
+  "lastName": "Ali",
+  "gender": "Female",
+  "birthDate": "1988-03-15",
+  "street": "10 Nile St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201003334444" ],
+  "hireDate": "2022-01-10",
+  "salary": 28000,
+  "specialization": "Cardiology",
+  "licenseNo": 987654,
+  "consultationFee": 500
+}
+
+### [Admin #4] Create Staff account
+POST {{host}}/api/v1/admin/employees/staff
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{staffNationalId}}",
+  "username": "staff.omar",
+  "email": "staff.omar@meditrack.local",
+  "password": "{{password}}",
+  "firstName": "Omar",
+  "middleName": "H",
+  "lastName": "Hassan",
+  "gender": "Male",
+  "birthDate": "1992-07-11",
+  "street": "22 Tahrir St",
+  "city": "Giza",
+  "governorate": "Giza",
+  "phoneNumbers": [ "+201005556666" ],
+  "hireDate": "2024-02-01",
+  "salary": 12000,
+  "jobRole": "Receptionist"
+}
+
+### [Admin #6] Search hospital employee directory
+GET {{host}}/api/v1/admin/employees?search=Sara&role=Doctor&isActive=true&page=1&pageSize=20
+Authorization: Bearer {{adminToken}}
+
+### [Admin #6] Get single employee detail
+GET {{host}}/api/v1/admin/employees/{{doctorNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### [Admin #5] Update employee record (salary, consultation fee, contact details)
+PUT {{host}}/api/v1/admin/employees/{{doctorNationalId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "salary": 31000,
+  "consultationFee": 600,
+  "phoneNumbers": [ "+201003334444", "+201223334444" ]
+}
+
+### [Admin #5] Deactivate employee account
+PATCH {{host}}/api/v1/admin/employees/{{admin2NationalId}}/deactivate
+Authorization: Bearer {{adminToken}}
+
+### [Admin #5] Reactivate employee account
+PATCH {{host}}/api/v1/admin/employees/{{admin2NationalId}}/reactivate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "newPassword": "{{newPassword}}",
+  "confirmEmailImmediately": true
+}
+
+### ============================================================================
+### Admin #7, #8, #9 — Departments, Transfers & Head Doctor Appointment
+### ============================================================================
+
+### [Admin #7] Create department
+POST {{host}}/api/v1/departments
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "deptName": "Cardiology",
+  "building": 1,
+  "floor": 3,
+  "phoneNo": "+20223456789",
+  "headNationalId": "{{doctorNationalId}}",
+  "headStartDate": "2026-01-15"
+}
+
+### [Admin #7] List all departments with employee counts
+GET {{host}}/api/v1/departments
+Authorization: Bearer {{adminToken}}
+
+### [Admin #7] Get department details & employees
+GET {{host}}/api/v1/departments/1
+Authorization: Bearer {{adminToken}}
+
+### [Admin #7] Update department details
+PUT {{host}}/api/v1/departments/1
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "deptName": "Cardiology & Vascular",
+  "building": 1,
+  "floor": 4,
+  "phoneNo": "+20223456790"
+}
+
+### [Admin #8] Assign / transfer employee to department
+PUT {{host}}/api/v1/admin/employees/{{staffNationalId}}/department
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "deptId": 1
+}
+
+### [Admin #9] Appoint or update department head doctor
+PUT {{host}}/api/v1/departments/1/head
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "headNationalId": "{{doctorNationalId}}",
+  "headStartDate": "2026-06-01"
+}
+
+### ============================================================================
+### Admin #10 & #11 — Operating Rooms
+### ============================================================================
+
+### [Admin #10] Create operating room
+POST {{host}}/api/v1/operating-rooms
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "orName": "OR-Cardio-1",
+  "floor": 4,
+  "orStatus": "Available",
+  "deptId": 1
+}
+
+### [Admin #10] List operating rooms
+GET {{host}}/api/v1/operating-rooms?deptId=1
+Authorization: Bearer {{adminToken}}
+
+### [Admin #10] Update operating room & department assignment
+PUT {{host}}/api/v1/operating-rooms/1
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "orName": "OR-Cardio-A",
+  "floor": 4,
+  "orStatus": "Available",
+  "deptId": 1
+}
+
+### [Admin #11] Update operating room availability status
+PATCH {{host}}/api/v1/operating-rooms/1/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "orStatus": "Maintenance"
+}
+
+### ============================================================================
+### Admin #12 — Diagnostic Tests Master Catalog
+### ============================================================================
+
+### [Admin #12] Create diagnostic test
+POST {{host}}/api/v1/diagnostic-tests
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "testId": "TST-CBC-001",
+  "testName": "Complete Blood Count",
+  "category": "Hematology",
+  "sampleType": "Blood",
+  "price": 180.0,
+  "normalRange": "WBC 4.5-11.0 x10^9/L"
+}
+
+### [Admin #12] List & search diagnostic tests
+GET {{host}}/api/v1/diagnostic-tests?search=Blood&category=Hematology
+Authorization: Bearer {{adminToken}}
+
+### [Admin #12] Update diagnostic test
+PUT {{host}}/api/v1/diagnostic-tests/TST-CBC-001
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "testName": "Complete Blood Count (CBC)",
+  "category": "Hematology",
+  "sampleType": "Whole Blood",
+  "price": 200.0,
+  "normalRange": "WBC 4.5-11.0 x10^9/L"
+}
+
+### ============================================================================
+### Admin #13 — Partner Insurance Companies
+### ============================================================================
+
+### [Admin #13] Register insurance company
+POST {{host}}/api/v1/insurance-companies
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "companyId": "INS-MED-001",
+  "companyName": "NileCare Medical Insurance",
+  "address": "100 Corniche El Nil, Cairo",
+  "email": "claims@nilecare.eg",
+  "phoneNo": "+20227778888",
+  "policyType": "Gold",
+  "discountPercentage": 35.0,
+  "coverageLimit": 50000.0
+}
+
+### [Admin #13] List partner insurance companies
+GET {{host}}/api/v1/insurance-companies?search=Nile
+Authorization: Bearer {{adminToken}}
+
+### [Admin #13] Update insurance company
+PUT {{host}}/api/v1/insurance-companies/INS-MED-001
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "companyName": "NileCare Medical Insurance",
+  "address": "100 Corniche El Nil, Cairo",
+  "email": "claims@nilecare.eg",
+  "phoneNo": "+20227778888",
+  "policyType": "Platinum",
+  "discountPercentage": 40.0,
+  "coverageLimit": 75000.0
+}
+
+### ============================================================================
+### Admin #14 — Hospital-Wide Operational Reports
+### ============================================================================
+
+### Combined hospital operational summary
+GET {{host}}/api/v1/reports/operational-summary?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### Individual operational reports
+GET {{host}}/api/v1/reports/department-staffing
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/v1/reports/shift-coverage?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/v1/reports/operating-room-utilization?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/v1/reports/wearable-inventory
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/v1/reports/billing-totals?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/v1/reports/unresolved-alerts
+Authorization: Bearer {{adminToken}}
+
+### ============================================================================
+### Doctor #3 & #4 (+ sp_AssignEmployeeShift) — Department Head Shifts
+### ============================================================================
+
+### [Doctor #3] Assign shift to employee in department (invokes sp_AssignEmployeeShift)
+POST {{host}}/api/v1/department-head/shifts
+Authorization: Bearer {{headDoctorToken}}
+Content-Type: application/json
+
+{
+  "employeeNationalId": "{{staffNationalId}}",
+  "startDatetime": "2026-12-20T08:00:00",
+  "endDatetime": "2026-12-20T16:00:00",
+  "shiftType": "Morning"
+}
+
+### [Doctor #4] List department shifts
+GET {{host}}/api/v1/department-head/shifts?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{headDoctorToken}}
+
+### [Doctor #4] Modify / reassign scheduled shift
+PUT {{host}}/api/v1/department-head/shifts/1
+Authorization: Bearer {{headDoctorToken}}
+Content-Type: application/json
+
+{
+  "employeeNationalId": "{{staffNationalId}}",
+  "startDatetime": "2026-12-20T09:00:00",
+  "endDatetime": "2026-12-20T17:00:00",
+  "shiftType": "Day"
+}
+
+### [Doctor #4] View department employee shift logs and hours worked
+GET {{host}}/api/v1/department-head/shifts/logs?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{headDoctorToken}}
+
+### [Doctor #4] Cancel scheduled shift
+DELETE {{host}}/api/v1/department-head/shifts/1
+Authorization: Bearer {{headDoctorToken}}
+
+### ============================================================================
+### Staff #6 (+ sp_BookAppointment) — Outpatient Appointments
+### ============================================================================
+
+### [Staff #6] Book outpatient appointment (invokes sp_BookAppointment)
+POST {{host}}/api/v1/staff/appointments
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "doctorNationalId": "{{doctorNationalId}}",
+  "appointmentDate": "2026-12-22",
+  "appointmentTime": "10:30:00",
+  "reason": "Annual cardiac checkup"
+}
+
+### [Staff #6] Search outpatient appointments
+GET {{host}}/api/v1/staff/appointments?doctorNationalId={{doctorNationalId}}&status=Scheduled
+Authorization: Bearer {{staffToken}}
+
+### [Staff #6] Reschedule outpatient appointment
+PUT {{host}}/api/v1/staff/appointments/1/reschedule
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "appointmentDate": "2026-12-23",
+  "appointmentTime": "11:00:00",
+  "reason": "Rescheduled annual cardiac checkup"
+}
+
+### [Staff #6] Check in patient for outpatient appointment
+PATCH {{host}}/api/v1/staff/appointments/1/check-in
+Authorization: Bearer {{staffToken}}
+
+### [Staff #6] Cancel outpatient appointment
+PATCH {{host}}/api/v1/staff/appointments/1/cancel
+Authorization: Bearer {{staffToken}}

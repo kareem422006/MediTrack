@@ -9,7 +9,7 @@ public partial class Admission
 
     public string Reason { get; set; } = null!;
 
-    public DateOnly? DischargeDate { get; set; }
+    public DateTime? DischargeDate { get; set; }
 
     public DateTime AdmissionDate { get; set; }
 

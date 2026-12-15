@@ -25,6 +25,12 @@ builder.Services.AddScoped<JwtTokenService>();
 builder.Services.AddScoped<DoctorService>();
 builder.Services.AddScoped<StaffService>();
 builder.Services.AddScoped<PatientService>();
+builder.Services.AddScoped<DoctorClinicalService>();
+builder.Services.AddScoped<StaffPatientService>();
+builder.Services.AddScoped<WearableTelemetryService>();
+builder.Services.AddScoped<EmergencyDispatchService>();
+builder.Services.AddScoped<BillingService>();
+builder.Services.AddScoped<PatientPortalService>();
 builder.Services.AddHttpClient<BrevoEmailSender>(c =>
     c.BaseAddress = new Uri("https://api.brevo.com/v3/"));
 

@@ -9,9 +9,9 @@ public partial class Invoice
 
     public string InvoiceStatus { get; set; } = null!;
 
-    public string PaymentMethod { get; set; } = null!;
+    public string? PaymentMethod { get; set; }
 
-    public DateTime PaymentDate { get; set; }
+    public DateTime? PaymentDate { get; set; }
 
     public DateTime IssueDate { get; set; }
 

@@ -111,7 +111,9 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(20)
                 .IsUnicode(false)
                 .HasColumnName("Admitting_Doctor");
-            entity.Property(e => e.DischargeDate).HasColumnName("Discharge_date");
+            entity.Property(e => e.DischargeDate)
+                .HasColumnType("datetime")
+                .HasColumnName("Discharge_date");
             entity.Property(e => e.DispatchId).HasColumnName("Dispatch_ID");
             entity.Property(e => e.PatientNationalId)
                 .HasMaxLength(20)
@@ -352,6 +354,7 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(50)
                 .IsUnicode(false)
                 .HasColumnName("Normal_range");
+            entity.Property(e => e.Price).HasColumnType("decimal(10, 2)");
             entity.Property(e => e.SampleType)
                 .HasMaxLength(50)
                 .IsUnicode(false)
@@ -432,8 +435,12 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(100)
                 .IsUnicode(false)
                 .HasColumnName("Company_name");
-            entity.Property(e => e.CoverageLimit).HasColumnName("Coverage_limit");
-            entity.Property(e => e.DiscountPercentage).HasColumnName("Discount_percentage");
+            entity.Property(e => e.CoverageLimit)
+                .HasColumnType("decimal(12, 2)")
+                .HasColumnName("Coverage_limit");
+            entity.Property(e => e.DiscountPercentage)
+                .HasColumnType("decimal(5, 2)")
+                .HasColumnName("Discount_percentage");
             entity.Property(e => e.Email)
                 .HasMaxLength(100)
                 .IsUnicode(false);
@@ -885,9 +892,9 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(20)
                 .IsUnicode(false)
                 .HasColumnName("Doctor_National_ID");
-            entity.Property(e => e.EndTime)
+            entity.Property(e => e.EndDatetime)
                 .HasPrecision(0)
-                .HasColumnName("End_time");
+                .HasColumnName("End_datetime");
             entity.Property(e => e.OrId).HasColumnName("OR_ID");
             entity.Property(e => e.PatientNationalId)
                 .HasMaxLength(20)
@@ -897,10 +904,9 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(40)
                 .IsUnicode(false)
                 .HasColumnName("Procedure_name");
-            entity.Property(e => e.StartTime)
+            entity.Property(e => e.StartDatetime)
                 .HasPrecision(0)
-                .HasColumnName("Start_time");
-            entity.Property(e => e.SurgeryDate).HasColumnName("Surgery_date");
+                .HasColumnName("Start_datetime");
             entity.Property(e => e.SurgeryStatus)
                 .HasMaxLength(30)
                 .IsUnicode(false)
@@ -1062,7 +1068,7 @@ public partial class AppDbContext : DbContext
                 .IsUnicode(false)
                 .HasColumnName("Configured_by");
             entity.Property(e => e.DeviceModel)
-                .HasMaxLength(20)
+                .HasMaxLength(50)
                 .IsUnicode(false)
                 .HasColumnName("Device_model");
             entity.Property(e => e.DeviceStatus)
@@ -1070,7 +1076,7 @@ public partial class AppDbContext : DbContext
                 .IsUnicode(false)
                 .HasColumnName("Device_status");
             entity.Property(e => e.FirmwareVer)
-                .HasMaxLength(10)
+                .HasMaxLength(30)
                 .IsUnicode(false)
                 .HasColumnName("Firmware_ver");
             entity.Property(e => e.SerialCode)

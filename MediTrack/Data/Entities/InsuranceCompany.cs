@@ -15,9 +15,9 @@ public partial class InsuranceCompany
 
     public string CompanyName { get; set; } = null!;
 
-    public double DiscountPercentage { get; set; }
+    public decimal DiscountPercentage { get; set; }
 
-    public double CoverageLimit { get; set; }
+    public decimal CoverageLimit { get; set; }
 
     public string PolicyType { get; set; } = null!;
 

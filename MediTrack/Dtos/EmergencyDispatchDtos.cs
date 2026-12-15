@@ -45,6 +45,7 @@ public record LinkDispatchToAdmissionRequest : IValidatableObject
     [StringLength(500)]
     public string? Reason { get; init; }
 
+    [Range(1, int.MaxValue)]
     public int? RoomBedNo { get; init; }
 
     [StringLength(50)]
@@ -85,7 +86,7 @@ public record AdmissionDto(
     string AdmissionStatus,
     string Reason,
     DateTime AdmissionDate,
-    DateOnly? DischargeDate,
+    DateTime? DischargeDate,
     int? RoomBedNo,
     long? DispatchId,
     string PatientNationalId,

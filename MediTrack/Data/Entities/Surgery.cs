@@ -9,11 +9,9 @@ public partial class Surgery
 
     public string ProcedureName { get; set; } = null!;
 
-    public DateOnly SurgeryDate { get; set; }
+    public DateTime StartDatetime { get; set; }
 
-    public TimeOnly StartTime { get; set; }
-
-    public TimeOnly EndTime { get; set; }
+    public DateTime EndDatetime { get; set; }
 
     public string SurgeryStatus { get; set; } = null!;
 

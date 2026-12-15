@@ -85,14 +85,14 @@ public record PatientInsuranceDto(
     string? PolicyNo,
     DateOnly? ExpiryDate,
     bool IsExpired,
-    double? DiscountPercentage,
-    double? CoverageLimit);
+    decimal? DiscountPercentage,
+    decimal? CoverageLimit);
 
 public record PatientAdmissionDto(
     string AdmissionId,
     int? RoomBedNo,
     DateTime AdmissionDate,
-    DateOnly? DischargeDate,
+    DateTime? DischargeDate,
     int LengthOfStayDays,
     string Reason,
     string AdmissionStatus,
@@ -103,9 +103,8 @@ public record PatientAdmissionDto(
 public record PatientSurgeryDto(
     long SurgeryId,
     string ProcedureName,
-    DateOnly SurgeryDate,
-    TimeOnly StartTime,
-    TimeOnly EndTime,
+    DateTime StartDatetime,
+    DateTime EndDatetime,
     int OperatingRoomId,
     string OperatingRoomName,
     int Floor,

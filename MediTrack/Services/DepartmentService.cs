@@ -142,12 +142,19 @@ public class DepartmentService(
             HeadStartDate = req.HeadStartDate ?? DateOnly.FromDateTime(DateTime.UtcNow)
         };
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // TR_Department_Validate_Head_Dept requires Employee.Dept_ID to be NULL or equal to new Dept_ID,
+        // and automatically sets Employee.Dept_ID = Dept_ID when NULL.
+        if (headDoctor.National.DeptId is not null)
+        {
+            headDoctor.National.DeptId = null;
+            await db.SaveChangesAsync(ct);
+        }
+
         db.Departments.Add(department);
-
-        // Ensure the appointed head doctor belongs to the department they lead
-        headDoctor.National.DeptId = deptId;
-
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         var created = await LoadDetailAsync(deptId, ct);
         return ServiceResult<DepartmentDetailDto>.Ok(created!, "Department created successfully.");
@@ -227,13 +234,19 @@ public class DepartmentService(
             return ServiceResult<DepartmentDetailDto>.Conflict(
                 $"This doctor is already head of department '{otherDepartment.DeptName}' (ID {otherDepartment.DeptId}).");
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // Assign doctor to this department first so TR_Department_Validate_Head_Dept sees matching Dept_ID
+        if (doctor.National.DeptId != deptId)
+        {
+            doctor.National.DeptId = deptId;
+            await db.SaveChangesAsync(ct);
+        }
+
         department.HeadNationalId = headNationalId;
         department.HeadStartDate = req.HeadStartDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-
-        // Keep head doctor's department assignment aligned with the department they lead
-        doctor.National.DeptId = deptId;
-
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         var updated = await LoadDetailAsync(deptId, ct);
         return ServiceResult<DepartmentDetailDto>.Ok(updated!, "Department head doctor updated successfully.");

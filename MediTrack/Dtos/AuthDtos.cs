@@ -57,8 +57,8 @@ public abstract record PersonRequestBase : IValidatableObject
     [Required, StringLength(40)]
     public string FirstName { get; init; } = "";
 
-    [Required, StringLength(40)]
-    public string MiddleName { get; init; } = "";
+    [StringLength(40)]
+    public string? MiddleName { get; init; }
 
     [Required, StringLength(40)]
     public string LastName { get; init; } = "";
@@ -69,10 +69,10 @@ public abstract record PersonRequestBase : IValidatableObject
     [Required]
     public DateOnly? BirthDate { get; init; }
 
-    [Required, StringLength(30)]
+    [Required, StringLength(150)]
     public string Street { get; init; } = "";
 
-    [Required, StringLength(20)]
+    [Required, StringLength(80)]
     public string City { get; init; } = "";
 
     [Required, StringLength(40)]
@@ -82,6 +82,13 @@ public abstract record PersonRequestBase : IValidatableObject
 
     public virtual IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+        if (BirthDate.HasValue)
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            if (BirthDate.Value < new DateOnly(1900, 1, 1) || BirthDate.Value > today)
+                yield return new ValidationResult("Birth date must be between 1900-01-01 and today.", [nameof(BirthDate)]);
+        }
+
         if (PhoneNumbers is null) yield break;
 
         for (var i = 0; i < PhoneNumbers.Count; i++)
@@ -99,7 +106,7 @@ public abstract record PersonRequestBase : IValidatableObject
     }
 }
 
-public record PatientDetails
+public record PatientDetails : IValidatableObject
 {
     [StringLength(20)]
     public string? BloodType { get; init; }
@@ -120,6 +127,19 @@ public record PatientDetails
     public string? PolicyNo { get; init; }
 
     public DateOnly? ExpiryDate { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        var hasCompany = !string.IsNullOrWhiteSpace(CompanyId);
+        var hasPolicy = !string.IsNullOrWhiteSpace(PolicyNo);
+        var hasExpiry = ExpiryDate.HasValue;
+
+        if (hasCompany && !hasPolicy)
+            yield return new ValidationResult("Policy number is required when an insurance company is specified.", [nameof(PolicyNo)]);
+
+        if (!hasCompany && (hasPolicy || hasExpiry))
+            yield return new ValidationResult("Insurance company ID is required when policy number or expiry date is provided.", [nameof(CompanyId)]);
+    }
 }
 
 public record DoctorDetails

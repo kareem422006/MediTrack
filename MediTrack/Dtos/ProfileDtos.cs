@@ -19,6 +19,8 @@ public record DoctorProfileSummaryDto(
 
 public record EmployeeShiftItemDto(
     long ShiftId,
+    DateTime StartDatetime,
+    DateTime EndDatetime,
     DateOnly ShiftDate,
     TimeOnly StartTime,
     TimeOnly EndTime,
@@ -30,7 +32,7 @@ public record EmployeeOwnProfileDto(
     string? Username,
     string? Email,
     string FirstName,
-    string MiddleName,
+    string? MiddleName,
     string LastName,
     string FullName,
     string Gender,
@@ -44,6 +46,7 @@ public record EmployeeOwnProfileDto(
     int YearsOfService,
     IReadOnlyList<string> Roles,
     bool IsAdmin,
+    string? CreatedByAdminId,
     string? JobRole,
     DoctorProfileSummaryDto? Doctor,
     AssignedDepartmentDto? Department,
@@ -66,10 +69,10 @@ public record UpdateMyContactRequest : IValidatableObject
     [StringLength(30, MinimumLength = 3), RegularExpression(@"^[A-Za-z0-9_.]+$", ErrorMessage = "Username: letters, digits, _ and . only.")]
     public string? Username { get; init; }
 
-    [StringLength(30)]
+    [StringLength(150)]
     public string? Street { get; init; }
 
-    [StringLength(20)]
+    [StringLength(80)]
     public string? City { get; init; }
 
     [StringLength(40)]

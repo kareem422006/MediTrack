@@ -13,17 +13,20 @@ public static class DomainHelpers
             ["Out of Service"] = "Out of Service"
         };
 
-    public static readonly HashSet<string> InactiveAppointmentStatuses =
-        new(StringComparer.OrdinalIgnoreCase) { "Cancelled", "No-Show" };
+    public static readonly HashSet<string> CancelledStatuses =
+        new(StringComparer.OrdinalIgnoreCase) { "Cancelled", "Canceled" };
 
     public static readonly HashSet<string> InactiveSurgeryStatuses =
-        new(StringComparer.OrdinalIgnoreCase) { "Cancelled", "Completed" };
+        new(StringComparer.OrdinalIgnoreCase) { "Cancelled", "Canceled", "Completed" };
 
     public static readonly HashSet<string> ResolvedAlertStatuses =
         new(StringComparer.OrdinalIgnoreCase) { "Resolved", "Closed", "Dismissed" };
 
     public static readonly HashSet<string> PaidInvoiceStatuses =
         new(StringComparer.OrdinalIgnoreCase) { "Paid", "Settled" };
+
+    public static bool IsCancelled(string? status) =>
+        status is not null && CancelledStatuses.Contains(status.Trim());
 
     public static bool IsAccountDeactivated(PersonAuth? auth) =>
         auth is not null && auth.PasswordHash is null && !auth.EmailConfirmed;
@@ -38,8 +41,10 @@ public static class DomainHelpers
     public static string? TrimOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    public static string BuildFullName(string firstName, string middleName, string lastName) =>
-        string.Join(" ", new[] { firstName, middleName, lastName }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()));
+    public static string BuildFullName(string firstName, string? middleName, string lastName) =>
+        string.Join(" ", new[] { firstName, middleName, lastName }
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!.Trim()));
 
     public static int CalculateYearsOfService(DateOnly hireDate, DateOnly? asOf = null)
     {
@@ -62,22 +67,11 @@ public static class DomainHelpers
         return (start, end);
     }
 
-    public static double CalculateShiftDurationHours(TimeOnly startTime, TimeOnly endTime)
-    {
-        var duration = endTime > startTime
-            ? endTime.ToTimeSpan() - startTime.ToTimeSpan()
-            : TimeSpan.FromHours(24) - startTime.ToTimeSpan() + endTime.ToTimeSpan();
-        return Math.Round(duration.TotalHours, 2);
-    }
+    public static double CalculateDurationHours(DateTime start, DateTime end) =>
+        Math.Round(Math.Max(0, (end - start).TotalHours), 2);
 
-    public static bool ShiftsOverlap(
-        DateOnly dateA, TimeOnly startA, TimeOnly endA,
-        DateOnly dateB, TimeOnly startB, TimeOnly endB)
-    {
-        var (aStart, aEnd) = GetShiftBounds(dateA, startA, endA);
-        var (bStart, bEnd) = GetShiftBounds(dateB, startB, endB);
-        return aStart < bEnd && aEnd > bStart;
-    }
+    public static bool IntervalsOverlap(DateTime aStart, DateTime aEnd, DateTime bStart, DateTime bEnd) =>
+        aStart < bEnd && aEnd > bStart;
 
     public static string? NormalizeOperatingRoomStatus(string? status)
     {

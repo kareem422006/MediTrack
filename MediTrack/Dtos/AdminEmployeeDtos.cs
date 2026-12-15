@@ -76,10 +76,10 @@ public record UpdateEmployeeRequest : IValidatableObject
     [StringLength(30, MinimumLength = 3), RegularExpression(@"^[A-Za-z0-9_.]+$", ErrorMessage = "Username: letters, digits, _ and . only.")]
     public string? Username { get; init; }
 
-    [StringLength(30)]
+    [StringLength(150)]
     public string? Street { get; init; }
 
-    [StringLength(20)]
+    [StringLength(80)]
     public string? City { get; init; }
 
     [StringLength(40)]
@@ -110,8 +110,6 @@ public record UpdateEmployeeRequest : IValidatableObject
     {
         if (FirstName is not null && string.IsNullOrWhiteSpace(FirstName))
             yield return new ValidationResult("First name cannot be blank.", [nameof(FirstName)]);
-        if (MiddleName is not null && string.IsNullOrWhiteSpace(MiddleName))
-            yield return new ValidationResult("Middle name cannot be blank.", [nameof(MiddleName)]);
         if (LastName is not null && string.IsNullOrWhiteSpace(LastName))
             yield return new ValidationResult("Last name cannot be blank.", [nameof(LastName)]);
         if (Street is not null && string.IsNullOrWhiteSpace(Street))
@@ -160,7 +158,7 @@ public record EmployeeDirectoryItemDto(
     string? Username,
     string? Email,
     string FirstName,
-    string MiddleName,
+    string? MiddleName,
     string LastName,
     string FullName,
     string Gender,
@@ -172,6 +170,7 @@ public record EmployeeDirectoryItemDto(
     string? DeptName,
     IReadOnlyList<string> Roles,
     bool IsAdmin,
+    string? CreatedByAdminId,
     bool IsDepartmentHead,
     int? HeadOfDeptId,
     bool IsActive,
@@ -184,7 +183,7 @@ public record EmployeeDetailDto(
     string? Username,
     string? Email,
     string FirstName,
-    string MiddleName,
+    string? MiddleName,
     string LastName,
     string FullName,
     string Gender,
@@ -200,6 +199,7 @@ public record EmployeeDetailDto(
     string? DeptName,
     IReadOnlyList<string> Roles,
     bool IsAdmin,
+    string? CreatedByAdminId,
     bool IsDepartmentHead,
     int? HeadOfDeptId,
     bool IsPatient,

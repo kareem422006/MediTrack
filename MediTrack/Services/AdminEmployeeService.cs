@@ -82,10 +82,10 @@ public class AdminEmployeeService(
             q = q.Where(e =>
                 e.NationalId.Contains(term) ||
                 e.National.FirstName.Contains(term) ||
-                e.National.MiddleName.Contains(term) ||
+                (e.National.MiddleName != null && e.National.MiddleName.Contains(term)) ||
                 e.National.LastName.Contains(term) ||
                 (e.National.FirstName + " " + e.National.LastName).Contains(term) ||
-                (e.National.FirstName + " " + e.National.MiddleName + " " + e.National.LastName).Contains(term) ||
+                (e.National.MiddleName != null && (e.National.FirstName + " " + e.National.MiddleName + " " + e.National.LastName).Contains(term)) ||
                 (e.National.Email != null && e.National.Email.Contains(term)) ||
                 (e.National.Username != null && e.National.Username.Contains(term)) ||
                 (e.Doctor != null && e.Doctor.Specialization.Contains(term)) ||
@@ -303,7 +303,7 @@ public class AdminEmployeeService(
         }
 
         if (req.FirstName is not null) person.FirstName = req.FirstName.Trim();
-        if (req.MiddleName is not null) person.MiddleName = req.MiddleName.Trim();
+        if (req.MiddleName is not null) person.MiddleName = DomainHelpers.TrimOrNull(req.MiddleName);
         if (req.LastName is not null) person.LastName = req.LastName.Trim();
         if (req.Street is not null) person.Street = req.Street.Trim();
         if (req.City is not null) person.City = req.City.Trim();
@@ -480,6 +480,13 @@ public class AdminEmployeeService(
         if (otherActiveAdmins == 0)
             return ServiceResult.ValidationFailed("Cannot revoke the admin role from the last active admin.");
 
+        // Clear self-referencing FK_Admin_CreatedBy references before removing this Admin row
+        var createdAdmins = await db.Admins
+            .Where(a => a.CreatedBy == nationalId)
+            .ToListAsync(ct);
+        foreach (var created in createdAdmins)
+            created.CreatedBy = null;
+
         db.Admins.Remove(employee.Admin);
         await db.SaveChangesAsync(ct);
 
@@ -623,6 +630,7 @@ public class AdminEmployeeService(
             employee.Dept?.DeptName,
             roles,
             employee.Admin is not null,
+            employee.Admin?.CreatedBy,
             employee.Doctor?.Department is not null,
             employee.Doctor?.Department?.DeptId,
             person.Patient is not null,
@@ -660,6 +668,7 @@ public class AdminEmployeeService(
             employee.Dept?.DeptName,
             roles,
             employee.Admin is not null,
+            employee.Admin?.CreatedBy,
             employee.Doctor?.Department is not null,
             employee.Doctor?.Department?.DeptId,
             DomainHelpers.IsAccountActive(person.PersonAuth),

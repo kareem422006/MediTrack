@@ -22,11 +22,11 @@ public record CreateInsuranceCompanyRequest
     [Required, StringLength(20)]
     public string PolicyType { get; init; } = "";
 
-    [Range(0, 100)]
-    public double DiscountPercentage { get; init; }
+    [Range(typeof(decimal), "0", "100")]
+    public decimal DiscountPercentage { get; init; }
 
-    [Range(0, double.MaxValue)]
-    public double CoverageLimit { get; init; }
+    [Range(typeof(decimal), "0", "9999999999.99")]
+    public decimal CoverageLimit { get; init; }
 }
 
 public record UpdateInsuranceCompanyRequest
@@ -46,11 +46,11 @@ public record UpdateInsuranceCompanyRequest
     [Required, StringLength(20)]
     public string PolicyType { get; init; } = "";
 
-    [Range(0, 100)]
-    public double DiscountPercentage { get; init; }
+    [Range(typeof(decimal), "0", "100")]
+    public decimal DiscountPercentage { get; init; }
 
-    [Range(0, double.MaxValue)]
-    public double CoverageLimit { get; init; }
+    [Range(typeof(decimal), "0", "9999999999.99")]
+    public decimal CoverageLimit { get; init; }
 }
 
 public record InsuranceCompanyQuery(
@@ -66,7 +66,7 @@ public record InsuranceCompanyDto(
     string Email,
     string PhoneNo,
     string PolicyType,
-    double DiscountPercentage,
-    double CoverageLimit,
+    decimal DiscountPercentage,
+    decimal CoverageLimit,
     int EnrolledPatientsCount,
     int InvoicesCount);

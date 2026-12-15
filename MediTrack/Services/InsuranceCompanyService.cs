@@ -105,7 +105,7 @@ public class InsuranceCompanyService(
         if (await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == companyId, ct))
             return ServiceResult<InsuranceCompanyDto>.Conflict($"Insurance company ID '{companyId}' already exists.");
 
-        var conflictError = await CheckUniquenessAsync(null, companyName, address, email, phoneNo, ct);
+        var conflictError = await CheckUniquenessAsync(null, companyName, email, phoneNo, ct);
         if (conflictError is not null)
             return ServiceResult<InsuranceCompanyDto>.FromError(conflictError);
 
@@ -158,7 +158,7 @@ public class InsuranceCompanyService(
             return ServiceResult<InsuranceCompanyDto>.ValidationFailed("Company name, address, phone number, and policy type are required.");
         }
 
-        var conflictError = await CheckUniquenessAsync(id, companyName, address, email, phoneNo, ct);
+        var conflictError = await CheckUniquenessAsync(id, companyName, email, phoneNo, ct);
         if (conflictError is not null)
             return ServiceResult<InsuranceCompanyDto>.FromError(conflictError);
 
@@ -204,7 +204,6 @@ public class InsuranceCompanyService(
     private async Task<ServiceResult?> CheckUniquenessAsync(
         string? excludeCompanyId,
         string companyName,
-        string address,
         string email,
         string phoneNo,
         CancellationToken ct)
@@ -217,9 +216,6 @@ public class InsuranceCompanyService(
 
         if (await db.InsuranceCompanies.AnyAsync(c => c.CompanyId != excludeCompanyId && c.PhoneNo == phoneNo, ct))
             return ServiceResult.Conflict("An insurance company with this phone number already exists.");
-
-        if (await db.InsuranceCompanies.AnyAsync(c => c.CompanyId != excludeCompanyId && c.Address == address, ct))
-            return ServiceResult.Conflict("An insurance company with this address already exists.");
 
         return null;
     }

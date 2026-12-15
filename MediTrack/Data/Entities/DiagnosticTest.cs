@@ -7,7 +7,7 @@ public partial class DiagnosticTest
 {
     public string NormalRange { get; set; } = null!;
 
-    public double Price { get; set; }
+    public decimal Price { get; set; }
 
     public string SampleType { get; set; } = null!;
 

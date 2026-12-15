@@ -196,20 +196,26 @@ public class OperationalReportService(
             .AsQueryable();
 
         if (fromDate.HasValue)
-            query = query.Where(s => s.ShiftDate >= fromDate.Value);
+        {
+            var start = fromDate.Value.ToDateTime(TimeOnly.MinValue);
+            query = query.Where(s => s.StartDatetime >= start);
+        }
         if (toDate.HasValue)
-            query = query.Where(s => s.ShiftDate <= toDate.Value);
+        {
+            var endExclusive = toDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue);
+            query = query.Where(s => s.StartDatetime < endExclusive);
+        }
 
         var shifts = await query.ToListAsync(ct);
 
         var enriched = shifts.Select(s => new
         {
-            s.ShiftDate,
+            ShiftDate = DateOnly.FromDateTime(s.StartDatetime),
             s.ShiftType,
             s.EmployeeNationalId,
             DeptId = s.EmployeeNational.DeptId,
             DeptName = s.EmployeeNational.Dept?.DeptName ?? "Unassigned",
-            Hours = DomainHelpers.CalculateShiftDurationHours(s.StartTime, s.EndTime)
+            Hours = DomainHelpers.CalculateDurationHours(s.StartDatetime, s.EndDatetime)
         }).ToList();
 
         var byDepartment = enriched
@@ -267,9 +273,15 @@ public class OperationalReportService(
 
         var surgeryQuery = db.Surgeries.AsNoTracking().AsQueryable();
         if (fromDate.HasValue)
-            surgeryQuery = surgeryQuery.Where(s => s.SurgeryDate >= fromDate.Value);
+        {
+            var start = fromDate.Value.ToDateTime(TimeOnly.MinValue);
+            surgeryQuery = surgeryQuery.Where(s => s.StartDatetime >= start);
+        }
         if (toDate.HasValue)
-            surgeryQuery = surgeryQuery.Where(s => s.SurgeryDate <= toDate.Value);
+        {
+            var endExclusive = toDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue);
+            surgeryQuery = surgeryQuery.Where(s => s.StartDatetime < endExclusive);
+        }
 
         var surgeries = await surgeryQuery.ToListAsync(ct);
         var surgeriesByOr = surgeries.ToLookup(s => s.OrId);
@@ -280,10 +292,10 @@ public class OperationalReportService(
             var scheduled = roomSurgeries.Count(s => string.Equals(s.SurgeryStatus, "Scheduled", StringComparison.OrdinalIgnoreCase));
             var inProgress = roomSurgeries.Count(s => string.Equals(s.SurgeryStatus, "In Progress", StringComparison.OrdinalIgnoreCase));
             var completed = roomSurgeries.Count(s => string.Equals(s.SurgeryStatus, "Completed", StringComparison.OrdinalIgnoreCase));
-            var cancelled = roomSurgeries.Count(s => string.Equals(s.SurgeryStatus, "Cancelled", StringComparison.OrdinalIgnoreCase));
+            var cancelled = roomSurgeries.Count(s => DomainHelpers.IsCancelled(s.SurgeryStatus));
             var hours = Math.Round(roomSurgeries
-                .Where(s => !string.Equals(s.SurgeryStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
-                .Sum(s => DomainHelpers.CalculateShiftDurationHours(s.StartTime, s.EndTime)), 2);
+                .Where(s => !DomainHelpers.IsCancelled(s.SurgeryStatus))
+                .Sum(s => DomainHelpers.CalculateDurationHours(s.StartDatetime, s.EndDatetime)), 2);
 
             return new OperatingRoomUtilizationItemDto(
                 r.OrId,
@@ -418,20 +430,20 @@ public class OperationalReportService(
             decimal discount = 0m;
             if (i.Company is not null)
             {
-                var pct = Math.Clamp(i.Company.DiscountPercentage, 0, 100);
-                var rawDiscount = subtotal * (decimal)(pct / 100.0);
-                var cap = Math.Max(0m, (decimal)i.Company.CoverageLimit);
+                var pct = Math.Clamp(i.Company.DiscountPercentage, 0m, 100m);
+                var rawDiscount = subtotal * (pct / 100m);
+                var cap = Math.Max(0m, i.Company.CoverageLimit);
                 discount = Math.Round(Math.Min(rawDiscount, cap), 2, MidpointRounding.AwayFromZero);
             }
 
             var netTotal = Math.Max(0m, subtotal - discount);
-            var isCancelled = string.Equals(i.InvoiceStatus, "Cancelled", StringComparison.OrdinalIgnoreCase);
+            var isCancelled = DomainHelpers.IsCancelled(i.InvoiceStatus);
             var isPaid = DomainHelpers.PaidInvoiceStatuses.Contains(i.InvoiceStatus);
 
             return new
             {
                 i.InvoiceStatus,
-                i.PaymentMethod,
+                PaymentMethod = string.IsNullOrWhiteSpace(i.PaymentMethod) ? "Unpaid / Not Specified" : i.PaymentMethod,
                 Subtotal = subtotal,
                 Discount = discount,
                 NetTotal = netTotal,

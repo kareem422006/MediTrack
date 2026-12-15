@@ -16,8 +16,8 @@ public record CreateDiagnosticTestRequest
     [Required, StringLength(50)]
     public string SampleType { get; init; } = "";
 
-    [Range(0, double.MaxValue)]
-    public double Price { get; init; }
+    [Range(typeof(decimal), "0", "99999999.99")]
+    public decimal Price { get; init; }
 
     [Required, StringLength(50)]
     public string NormalRange { get; init; } = "";
@@ -34,8 +34,8 @@ public record UpdateDiagnosticTestRequest
     [Required, StringLength(50)]
     public string SampleType { get; init; } = "";
 
-    [Range(0, double.MaxValue)]
-    public double Price { get; init; }
+    [Range(typeof(decimal), "0", "99999999.99")]
+    public decimal Price { get; init; }
 
     [Required, StringLength(50)]
     public string NormalRange { get; init; } = "";
@@ -45,8 +45,8 @@ public record DiagnosticTestQuery(
     string? Search = null,
     string? Category = null,
     string? SampleType = null,
-    double? MinPrice = null,
-    double? MaxPrice = null,
+    decimal? MinPrice = null,
+    decimal? MaxPrice = null,
     int Page = 1,
     int PageSize = 20);
 
@@ -55,6 +55,6 @@ public record DiagnosticTestDto(
     string TestName,
     string Category,
     string SampleType,
-    double Price,
+    decimal Price,
     string NormalRange,
     int TotalOrdersCount);

@@ -31,7 +31,8 @@ public class AuthService(
             req.IsPatient || req.Patient is not null,
             req.Patient,
             device,
-            ct);
+            ct,
+            createdByAdminId: callerNationalId);
     }
 
     public async Task<AuthResult> RegisterExistingUserAsPatientAsync(string nationalId, PatientDetails? details, CancellationToken ct)
@@ -42,7 +43,7 @@ public class AuthService(
         if (await db.Patients.AnyAsync(p => p.NationalId == nationalId, ct))
             return new(AuthError.AlreadyExists, Message: "User is already registered as a patient.");
 
-        var companyError = await ValidateInsuranceCompanyAsync(details?.CompanyId, ct);
+        var companyError = await ValidateInsuranceDetailsAsync(details, ct);
         if (companyError is not null) return companyError;
 
         db.Patients.Add(BuildPatient(nationalId, details));
@@ -76,7 +77,7 @@ public class AuthService(
         if (await db.Admins.AnyAsync(a => a.NationalId == nationalId, ct))
             return new(AuthError.AlreadyExists, Message: "Employee is already an admin.");
 
-        db.Admins.Add(new Admin { NationalId = nationalId });
+        db.Admins.Add(new Admin { NationalId = nationalId, CreatedBy = callerNationalId });
         await db.SaveChangesAsync(ct);
 
         return new(AuthError.None);
@@ -226,7 +227,8 @@ public class AuthService(
         string device,
         CancellationToken ct,
         bool confirmEmailImmediately = false,
-        bool issueEmployeeTokens = false)
+        bool issueEmployeeTokens = false,
+        string? createdByAdminId = null)
     {
         var nationalId = req.NationalId.Trim();
         var email = NormalizeEmail(req.Email);
@@ -251,7 +253,7 @@ public class AuthService(
 
         if (isPatient)
         {
-            var companyError = await ValidateInsuranceCompanyAsync(patientDetails?.CompanyId, ct);
+            var companyError = await ValidateInsuranceDetailsAsync(patientDetails, ct);
             if (companyError is not null) return companyError;
         }
 
@@ -261,7 +263,7 @@ public class AuthService(
             Username = username,
             Email = email,
             FirstName = req.FirstName.Trim(),
-            MiddleName = req.MiddleName.Trim(),
+            MiddleName = TrimOrNull(req.MiddleName),
             LastName = req.LastName.Trim(),
             Gender = req.Gender.Trim(),
             BirthDate = req.BirthDate!.Value,
@@ -321,7 +323,10 @@ public class AuthService(
             }
             else if (employee.Role == EmployeeRole.Admin)
             {
-                db.Admins.Add(new Admin { NationalId = nationalId });
+                var creatorId = string.Equals(createdByAdminId, nationalId, StringComparison.Ordinal)
+                    ? null
+                    : TrimOrNull(createdByAdminId);
+                db.Admins.Add(new Admin { NationalId = nationalId, CreatedBy = creatorId });
             }
         }
 
@@ -405,11 +410,25 @@ public class AuthService(
         }
     }
 
-    private async Task<AuthResult?> ValidateInsuranceCompanyAsync(string? companyId, CancellationToken ct)
+    private async Task<AuthResult?> ValidateInsuranceDetailsAsync(PatientDetails? details, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(companyId)) return null;
-        var trimmed = companyId.Trim();
-        return await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == trimmed, ct)
+        if (details is null) return null;
+
+        var companyId = TrimOrNull(details.CompanyId);
+        var policyNo = TrimOrNull(details.PolicyNo);
+        var hasExpiry = details.ExpiryDate.HasValue;
+
+        if (companyId is null)
+        {
+            return (policyNo is not null || hasExpiry)
+                ? new(AuthError.ValidationFailed, Message: "Insurance company ID is required when policy number or expiry date is provided.")
+                : null;
+        }
+
+        if (policyNo is null)
+            return new(AuthError.ValidationFailed, Message: "Policy number is required when an insurance company is specified.");
+
+        return await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == companyId, ct)
             ? null
             : new(AuthError.ValidationFailed, Message: "Insurance company not found.");
     }

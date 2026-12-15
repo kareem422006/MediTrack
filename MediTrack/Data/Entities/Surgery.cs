@@ -9,12 +9,6 @@ public partial class Surgery
 
     public string ProcedureName { get; set; } = null!;
 
-    public DateOnly SurgeryDate { get; set; }
-
-    public TimeOnly StartTime { get; set; }
-
-    public TimeOnly EndTime { get; set; }
-
     public string SurgeryStatus { get; set; } = null!;
 
     public string PatientNationalId { get; set; } = null!;
@@ -22,6 +16,10 @@ public partial class Surgery
     public string DoctorNationalId { get; set; } = null!;
 
     public int OrId { get; set; }
+
+    public DateTime StartDatetime { get; set; }
+
+    public DateTime EndDatetime { get; set; }
 
     public virtual Doctor DoctorNational { get; set; } = null!;
 

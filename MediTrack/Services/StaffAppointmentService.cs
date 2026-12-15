@@ -198,7 +198,7 @@ public class StaffAppointmentService(
             a.AppointmentDate == newDate &&
             a.AppointmentTime == newTime &&
             a.ApptStatus != "Cancelled" &&
-            a.ApptStatus != "No-Show", ct);
+            a.ApptStatus != "Canceled", ct);
 
         if (doctorConflict)
             return ServiceResult<OutpatientAppointmentDto>.Conflict("Doctor already has an appointment at the requested date and time.");
@@ -212,7 +212,7 @@ public class StaffAppointmentService(
             a.AppointmentDate == newDate &&
             a.AppointmentTime == newTime &&
             a.ApptStatus != "Cancelled" &&
-            a.ApptStatus != "No-Show", ct);
+            a.ApptStatus != "Canceled", ct);
 
         if (patientConflict)
             return ServiceResult<OutpatientAppointmentDto>.Conflict("Patient already has an appointment at the requested date and time.");
@@ -272,7 +272,7 @@ public class StaffAppointmentService(
         if (appointment is null)
             return ServiceResult<OutpatientAppointmentDto>.NotFound($"Appointment {appointmentId} not found.");
 
-        if (string.Equals(appointment.ApptStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
+        if (DomainHelpers.IsCancelled(appointment.ApptStatus))
             return ServiceResult<OutpatientAppointmentDto>.Conflict("Appointment is already cancelled.");
 
         if (!string.Equals(appointment.ApptStatus, "Scheduled", StringComparison.OrdinalIgnoreCase) &&
@@ -289,34 +289,28 @@ public class StaffAppointmentService(
         return ServiceResult<OutpatientAppointmentDto>.Ok(updated!, "Appointment cancelled successfully.");
     }
 
-    private async Task<bool> HasActiveSurgeryConflictAsync(
+    private Task<bool> HasActiveSurgeryConflictAsync(
         string nationalId,
         bool isDoctor,
         DateOnly apptDate,
         TimeOnly apptTime,
         CancellationToken ct)
     {
-        var prevDate = apptDate.AddDays(-1);
+        var moment = apptDate.ToDateTime(apptTime);
         var query = db.Surgeries
             .AsNoTracking()
             .Where(s =>
-                s.SurgeryDate >= prevDate &&
-                s.SurgeryDate <= apptDate &&
                 s.SurgeryStatus != "Cancelled" &&
-                s.SurgeryStatus != "Completed");
+                s.SurgeryStatus != "Canceled" &&
+                s.SurgeryStatus != "Completed" &&
+                s.StartDatetime <= moment &&
+                s.EndDatetime > moment);
 
         query = isDoctor
             ? query.Where(s => s.DoctorNationalId == nationalId)
             : query.Where(s => s.PatientNationalId == nationalId);
 
-        var surgeries = await query.ToListAsync(ct);
-        var moment = apptDate.ToDateTime(apptTime);
-
-        return surgeries.Any(s =>
-        {
-            var (start, end) = DomainHelpers.GetShiftBounds(s.SurgeryDate, s.StartTime, s.EndTime);
-            return moment >= start && moment < end;
-        });
+        return query.AnyAsync(ct);
     }
 
     private async Task<OutpatientAppointmentDto?> LoadAppointmentDtoAsync(long appointmentId, CancellationToken ct)

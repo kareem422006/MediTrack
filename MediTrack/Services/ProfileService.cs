@@ -69,9 +69,15 @@ public class ProfileService(
             .Where(s => s.EmployeeNationalId == nationalId);
 
         if (fromDate.HasValue)
-            query = query.Where(s => s.ShiftDate >= fromDate.Value);
+        {
+            var fromDt = fromDate.Value.ToDateTime(TimeOnly.MinValue);
+            query = query.Where(s => s.StartDatetime >= fromDt);
+        }
         if (toDate.HasValue)
-            query = query.Where(s => s.ShiftDate <= toDate.Value);
+        {
+            var toExclusive = toDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue);
+            query = query.Where(s => s.StartDatetime < toExclusive);
+        }
         if (!string.IsNullOrWhiteSpace(shiftType))
         {
             var type = shiftType.Trim();
@@ -79,18 +85,19 @@ public class ProfileService(
         }
 
         var shifts = await query
-            .OrderByDescending(s => s.ShiftDate)
-            .ThenBy(s => s.StartTime)
+            .OrderByDescending(s => s.StartDatetime)
             .ToListAsync(ct);
 
         var items = shifts
             .Select(s => new EmployeeShiftItemDto(
                 s.ShiftId,
-                s.ShiftDate,
-                s.StartTime,
-                s.EndTime,
+                s.StartDatetime,
+                s.EndDatetime,
+                DateOnly.FromDateTime(s.StartDatetime),
+                TimeOnly.FromDateTime(s.StartDatetime),
+                TimeOnly.FromDateTime(s.EndDatetime),
                 s.ShiftType,
-                DomainHelpers.CalculateShiftDurationHours(s.StartTime, s.EndTime)))
+                DomainHelpers.CalculateDurationHours(s.StartDatetime, s.EndDatetime)))
             .ToList();
 
         var totalHours = Math.Round(items.Sum(s => s.DurationHours), 2);
@@ -248,15 +255,16 @@ public class ProfileService(
         }
 
         var shifts = employee.Shifts
-            .OrderByDescending(s => s.ShiftDate)
-            .ThenBy(s => s.StartTime)
+            .OrderByDescending(s => s.StartDatetime)
             .Select(s => new EmployeeShiftItemDto(
                 s.ShiftId,
-                s.ShiftDate,
-                s.StartTime,
-                s.EndTime,
+                s.StartDatetime,
+                s.EndDatetime,
+                DateOnly.FromDateTime(s.StartDatetime),
+                TimeOnly.FromDateTime(s.StartDatetime),
+                TimeOnly.FromDateTime(s.EndDatetime),
                 s.ShiftType,
-                DomainHelpers.CalculateShiftDurationHours(s.StartTime, s.EndTime)))
+                DomainHelpers.CalculateDurationHours(s.StartDatetime, s.EndDatetime)))
             .ToList();
 
         var totalHours = Math.Round(shifts.Sum(s => s.DurationHours), 2);
@@ -280,6 +288,7 @@ public class ProfileService(
             DomainHelpers.CalculateYearsOfService(employee.HireDate),
             roles,
             employee.Admin is not null,
+            employee.Admin?.CreatedBy,
             employee.Staff?.JobRole,
             employee.Doctor is null
                 ? null

@@ -2,7 +2,8 @@
 -- Stored Procedure: dbo.sp_BookAppointment
 -- Member 1 - Task #20
 -- Schedules an outpatient appointment after checking doctor and patient
--- availability (against active appointments and active surgeries).
+-- availability against active appointments (matching UX_Appointment_Doctor_ActiveSlot)
+-- and active surgeries (Surgery.Start_datetime / End_datetime).
 --
 -- Custom Error Codes:
 --   50001 - Not Found (patient or doctor does not exist)
@@ -77,14 +78,14 @@ BEGIN
         )
             THROW 50002, 'Selected doctor account is deactivated.', 1;
 
-        -- Doctor appointment slot availability check
+        -- Doctor appointment slot availability check (aligned with UX_Appointment_Doctor_ActiveSlot)
         IF EXISTS (
             SELECT 1
             FROM dbo.Appointment WITH (UPDLOCK, HOLDLOCK)
             WHERE Doctor_National_ID = @DoctorNationalId
               AND Appointment_date = @AppointmentDate
               AND Appointment_time = @AppointmentTime
-              AND Appt_status NOT IN ('Cancelled', 'No-Show')
+              AND Appt_status NOT IN ('Cancelled', 'Canceled')
         )
             THROW 50003, 'Doctor already has an appointment at the requested date and time.', 1;
 
@@ -93,26 +94,9 @@ BEGIN
             SELECT 1
             FROM dbo.Surgery
             WHERE Doctor_National_ID = @DoctorNationalId
-              AND Surgery_date BETWEEN DATEADD(DAY, -1, @AppointmentDate) AND @AppointmentDate
-              AND Surgery_status NOT IN ('Cancelled', 'Completed')
-              AND @ApptMoment >= DATEADD(
-                      SECOND,
-                      DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), Start_time),
-                      CAST(Surgery_date AS DATETIME2(0)))
-              AND @ApptMoment < (
-                  CASE
-                      WHEN End_time > Start_time THEN
-                          DATEADD(
-                              SECOND,
-                              DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), End_time),
-                              CAST(Surgery_date AS DATETIME2(0)))
-                      ELSE
-                          DATEADD(
-                              SECOND,
-                              DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), End_time),
-                              DATEADD(DAY, 1, CAST(Surgery_date AS DATETIME2(0))))
-                  END
-              )
+              AND Surgery_status NOT IN ('Cancelled', 'Canceled', 'Completed')
+              AND @ApptMoment >= Start_datetime
+              AND @ApptMoment < End_datetime
         )
             THROW 50003, 'Doctor has a scheduled surgery during the requested date and time.', 1;
 
@@ -123,7 +107,7 @@ BEGIN
             WHERE Patient_National_ID = @PatientNationalId
               AND Appointment_date = @AppointmentDate
               AND Appointment_time = @AppointmentTime
-              AND Appt_status NOT IN ('Cancelled', 'No-Show')
+              AND Appt_status NOT IN ('Cancelled', 'Canceled')
         )
             THROW 50003, 'Patient already has an appointment at the requested date and time.', 1;
 
@@ -132,26 +116,9 @@ BEGIN
             SELECT 1
             FROM dbo.Surgery
             WHERE Patient_National_ID = @PatientNationalId
-              AND Surgery_date BETWEEN DATEADD(DAY, -1, @AppointmentDate) AND @AppointmentDate
-              AND Surgery_status NOT IN ('Cancelled', 'Completed')
-              AND @ApptMoment >= DATEADD(
-                      SECOND,
-                      DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), Start_time),
-                      CAST(Surgery_date AS DATETIME2(0)))
-              AND @ApptMoment < (
-                  CASE
-                      WHEN End_time > Start_time THEN
-                          DATEADD(
-                              SECOND,
-                              DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), End_time),
-                              CAST(Surgery_date AS DATETIME2(0)))
-                      ELSE
-                          DATEADD(
-                              SECOND,
-                              DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), End_time),
-                              DATEADD(DAY, 1, CAST(Surgery_date AS DATETIME2(0))))
-                  END
-              )
+              AND Surgery_status NOT IN ('Cancelled', 'Canceled', 'Completed')
+              AND @ApptMoment >= Start_datetime
+              AND @ApptMoment < End_datetime
         )
             THROW 50003, 'Patient has a scheduled surgery during the requested date and time.', 1;
 

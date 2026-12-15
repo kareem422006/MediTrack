@@ -21,6 +21,9 @@ public class DepartmentHeadShiftService(
         if (!headCheck.IsSuccess)
             return ServiceResult<DepartmentShiftDto>.FromError(new ServiceResult(headCheck.Error, headCheck.Message));
 
+        if (!req.TryResolveRange(out var startDatetime, out var endDatetime))
+            return ServiceResult<DepartmentShiftDto>.ValidationFailed("Shift end date/time must be after start date/time.");
+
         var dept = headCheck.Data!;
         var targetEmployeeId = req.EmployeeNationalId.Trim();
 
@@ -40,17 +43,16 @@ public class DepartmentHeadShiftService(
             return ServiceResult<DepartmentShiftDto>.ValidationFailed("Cannot assign a shift to a deactivated employee.");
 
         var employeeIdParam = new SqlParameter("@EmployeeNationalId", SqlDbType.VarChar, 20) { Value = targetEmployeeId };
-        var shiftDateParam = new SqlParameter("@ShiftDate", SqlDbType.Date) { Value = req.ShiftDate!.Value.ToDateTime(TimeOnly.MinValue) };
-        var startTimeParam = new SqlParameter("@StartTime", SqlDbType.Time) { Value = req.StartTime!.Value.ToTimeSpan() };
-        var endTimeParam = new SqlParameter("@EndTime", SqlDbType.Time) { Value = req.EndTime!.Value.ToTimeSpan() };
+        var startParam = new SqlParameter("@StartDatetime", SqlDbType.DateTime2) { Scale = 0, Value = startDatetime };
+        var endParam = new SqlParameter("@EndDatetime", SqlDbType.DateTime2) { Scale = 0, Value = endDatetime };
         var shiftTypeParam = new SqlParameter("@ShiftType", SqlDbType.VarChar, 30) { Value = req.ShiftType.Trim() };
         var shiftIdParam = new SqlParameter("@ShiftId", SqlDbType.BigInt) { Direction = ParameterDirection.Output };
 
         try
         {
             await db.Database.ExecuteSqlRawAsync(
-                "EXEC dbo.sp_AssignEmployeeShift @EmployeeNationalId, @ShiftDate, @StartTime, @EndTime, @ShiftType, @ShiftId OUTPUT",
-                [employeeIdParam, shiftDateParam, startTimeParam, endTimeParam, shiftTypeParam, shiftIdParam],
+                "EXEC dbo.sp_AssignEmployeeShift @EmployeeNationalId, @StartDatetime, @EndDatetime, @ShiftType, @ShiftId OUTPUT",
+                [employeeIdParam, startParam, endParam, shiftTypeParam, shiftIdParam],
                 ct);
         }
         catch (SqlException ex) when (ex.Number is 50001 or 50002 or 50003)
@@ -102,10 +104,16 @@ public class DepartmentHeadShiftService(
         }
 
         if (query.FromDate.HasValue)
-            q = q.Where(s => s.ShiftDate >= query.FromDate.Value);
+        {
+            var fromDt = query.FromDate.Value.ToDateTime(TimeOnly.MinValue);
+            q = q.Where(s => s.StartDatetime >= fromDt);
+        }
 
         if (query.ToDate.HasValue)
-            q = q.Where(s => s.ShiftDate <= query.ToDate.Value);
+        {
+            var toExclusive = query.ToDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue);
+            q = q.Where(s => s.StartDatetime < toExclusive);
+        }
 
         if (!string.IsNullOrWhiteSpace(query.ShiftType))
         {
@@ -116,8 +124,7 @@ public class DepartmentHeadShiftService(
         var totalCount = await q.CountAsync(ct);
 
         var rows = await q
-            .OrderByDescending(s => s.ShiftDate)
-            .ThenBy(s => s.StartTime)
+            .OrderByDescending(s => s.StartDatetime)
             .ThenBy(s => s.ShiftId)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
@@ -157,6 +164,9 @@ public class DepartmentHeadShiftService(
         if (!headCheck.IsSuccess)
             return ServiceResult<DepartmentShiftDto>.FromError(new ServiceResult(headCheck.Error, headCheck.Message));
 
+        if (!req.TryResolveRange(out var newStart, out var newEnd))
+            return ServiceResult<DepartmentShiftDto>.ValidationFailed("Shift end date/time must be after start date/time.");
+
         var dept = headCheck.Data!;
 
         var shift = await db.Shifts
@@ -191,29 +201,18 @@ public class DepartmentHeadShiftService(
                 return ServiceResult<DepartmentShiftDto>.ValidationFailed("Cannot reassign a shift to a deactivated employee.");
         }
 
-        var newDate = req.ShiftDate!.Value;
-        var newStart = req.StartTime!.Value;
-        var newEnd = req.EndTime!.Value;
+        var hasOverlap = await db.Shifts.AnyAsync(s =>
+            s.EmployeeNationalId == targetEmployeeId &&
+            s.ShiftId != shiftId &&
+            s.StartDatetime < newEnd &&
+            s.EndDatetime > newStart, ct);
 
-        var candidateShifts = await db.Shifts
-            .AsNoTracking()
-            .Where(s =>
-                s.EmployeeNationalId == targetEmployeeId &&
-                s.ShiftId != shiftId &&
-                s.ShiftDate >= newDate.AddDays(-1) &&
-                s.ShiftDate <= newDate.AddDays(1))
-            .ToListAsync(ct);
-
-        if (candidateShifts.Any(existing =>
-            DomainHelpers.ShiftsOverlap(existing.ShiftDate, existing.StartTime, existing.EndTime, newDate, newStart, newEnd)))
-        {
+        if (hasOverlap)
             return ServiceResult<DepartmentShiftDto>.Conflict("Target employee already has an overlapping shift during this time window.");
-        }
 
         shift.EmployeeNationalId = targetEmployeeId;
-        shift.ShiftDate = newDate;
-        shift.StartTime = newStart;
-        shift.EndTime = newEnd;
+        shift.StartDatetime = newStart;
+        shift.EndDatetime = newEnd;
         shift.ShiftType = req.ShiftType.Trim();
 
         await db.SaveChangesAsync(ct);
@@ -295,13 +294,18 @@ public class DepartmentHeadShiftService(
             .Where(s => employeeIds.Contains(s.EmployeeNationalId));
 
         if (fromDate.HasValue)
-            shiftQuery = shiftQuery.Where(s => s.ShiftDate >= fromDate.Value);
+        {
+            var fromDt = fromDate.Value.ToDateTime(TimeOnly.MinValue);
+            shiftQuery = shiftQuery.Where(s => s.StartDatetime >= fromDt);
+        }
         if (toDate.HasValue)
-            shiftQuery = shiftQuery.Where(s => s.ShiftDate <= toDate.Value);
+        {
+            var toExclusive = toDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue);
+            shiftQuery = shiftQuery.Where(s => s.StartDatetime < toExclusive);
+        }
 
         var shifts = await shiftQuery
-            .OrderByDescending(s => s.ShiftDate)
-            .ThenBy(s => s.StartTime)
+            .OrderByDescending(s => s.StartDatetime)
             .ToListAsync(ct);
 
         var shiftsByEmployee = shifts.ToLookup(s => s.EmployeeNationalId, StringComparer.Ordinal);
@@ -311,11 +315,13 @@ public class DepartmentHeadShiftService(
             var empShifts = shiftsByEmployee[emp.NationalId]
                 .Select(s => new EmployeeShiftItemDto(
                     s.ShiftId,
-                    s.ShiftDate,
-                    s.StartTime,
-                    s.EndTime,
+                    s.StartDatetime,
+                    s.EndDatetime,
+                    DateOnly.FromDateTime(s.StartDatetime),
+                    TimeOnly.FromDateTime(s.StartDatetime),
+                    TimeOnly.FromDateTime(s.EndDatetime),
                     s.ShiftType,
-                    DomainHelpers.CalculateShiftDurationHours(s.StartTime, s.EndTime)))
+                    DomainHelpers.CalculateDurationHours(s.StartDatetime, s.EndDatetime)))
                 .ToList();
 
             var byType = empShifts
@@ -386,10 +392,12 @@ public class DepartmentHeadShiftService(
 
         return new DepartmentShiftDto(
             shift.ShiftId,
-            shift.ShiftDate,
-            shift.StartTime,
-            shift.EndTime,
-            DomainHelpers.CalculateShiftDurationHours(shift.StartTime, shift.EndTime),
+            shift.StartDatetime,
+            shift.EndDatetime,
+            DateOnly.FromDateTime(shift.StartDatetime),
+            TimeOnly.FromDateTime(shift.StartDatetime),
+            TimeOnly.FromDateTime(shift.EndDatetime),
+            DomainHelpers.CalculateDurationHours(shift.StartDatetime, shift.EndDatetime),
             shift.ShiftType,
             shift.EmployeeNationalId,
             DomainHelpers.BuildFullName(person.FirstName, person.MiddleName, person.LastName),

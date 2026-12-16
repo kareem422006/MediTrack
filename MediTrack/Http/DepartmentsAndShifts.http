@@ -1,0 +1,146 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@adminNationalId = 42345678901234
+@doctorNationalId = 22345678901234
+@staffNationalId = 32345678901234
+@deptId = 1
+@shiftId = 1
+
+### 1. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 2. Login as Department Head Doctor (expected 200)
+# @name loginDoctor
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@doctorToken = {{loginDoctor.response.body.accessToken}}
+
+### ============================================================================
+### Departments (/api/v1/departments)
+### ============================================================================
+
+### 3. List departments (Admin, Doctor, Staff; expected 200)
+GET {{host}}/api/v1/departments
+Authorization: Bearer {{adminToken}}
+
+### 4. Get department detail (expected 200)
+GET {{host}}/api/v1/departments/{{deptId}}
+Authorization: Bearer {{adminToken}}
+
+### 5. List department employees (Admin only; expected 200)
+GET {{host}}/api/v1/departments/{{deptId}}/employees
+Authorization: Bearer {{adminToken}}
+
+### 6. Create department (Admin only; expected 201)
+POST {{host}}/api/v1/departments
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "deptId": 10,
+  "deptName": "Cardiology",
+  "building": 1,
+  "floor": 3,
+  "phoneNo": "0223456789",
+  "headNationalId": "{{doctorNationalId}}",
+  "headStartDate": "2026-12-01"
+}
+
+### 7. Update department (Admin only; expected 200)
+PUT {{host}}/api/v1/departments/{{deptId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "deptName": "Cardiology & Vascular",
+  "building": 1,
+  "floor": 3,
+  "phoneNo": "0223456789"
+}
+
+### 8. Appoint department head (Admin only; expected 200)
+PUT {{host}}/api/v1/departments/{{deptId}}/head
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "headNationalId": "{{doctorNationalId}}",
+  "headStartDate": "2026-12-01"
+}
+
+### 9. Transfer employee into department (Admin only; expected 200)
+PUT {{host}}/api/v1/departments/{{deptId}}/employees/{{staffNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### 10. Delete empty department (Admin only; expected 200)
+DELETE {{host}}/api/v1/departments/10
+Authorization: Bearer {{adminToken}}
+
+### ============================================================================
+### Department Head Shifts (/api/v1/department-head/shifts)
+### ============================================================================
+
+### 11. List shifts in head doctor's department (expected 200)
+GET {{host}}/api/v1/department-head/shifts?page=1&pageSize=20
+Authorization: Bearer {{doctorToken}}
+
+### 12. Get shift logs report (expected 200)
+GET {{host}}/api/v1/department-head/shifts/logs?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{doctorToken}}
+
+### 13. Get shift by ID (expected 200)
+GET {{host}}/api/v1/department-head/shifts/{{shiftId}}
+Authorization: Bearer {{doctorToken}}
+
+### 14. Assign shift via sp_AssignEmployeeShift (expected 201)
+POST {{host}}/api/v1/department-head/shifts
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "employeeNationalId": "{{staffNationalId}}",
+  "shiftType": "Day",
+  "shiftDate": "2026-12-28",
+  "startTime": "08:00:00",
+  "endTime": "16:00:00"
+}
+
+### 15. Update or reassign shift (expected 200)
+PUT {{host}}/api/v1/department-head/shifts/{{shiftId}}
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "employeeNationalId": "{{staffNationalId}}",
+  "shiftType": "Evening",
+  "shiftDate": "2026-12-28",
+  "startTime": "14:00:00",
+  "endTime": "22:00:00"
+}
+
+### 16. Cancel / delete shift (expected 200)
+DELETE {{host}}/api/v1/department-head/shifts/{{shiftId}}
+Authorization: Bearer {{doctorToken}}
+
+### 17. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/departments

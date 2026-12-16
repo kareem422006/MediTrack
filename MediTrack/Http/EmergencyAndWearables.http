@@ -1,0 +1,142 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@staffNationalId = 32345678901234
+@patientNationalId = 12345678901234
+@doctorNationalId = 22345678901234
+@alertId = ALT-REPLACE-WITH-ID
+@dispatchId = 1
+@deviceId = 1001
+
+### 1. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### ============================================================================
+### Wearables & Telemetry (/api/v1/staff/wearables & /api/v1/telemetry/process)
+### ============================================================================
+
+### 2. Register wearable device (expected 201)
+POST {{host}}/api/v1/staff/wearables
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "deviceId": {{deviceId}},
+  "serialCode": "WRB-SN-1001",
+  "deviceModel": "MediWatch Pro",
+  "batteryLevel": 92,
+  "firmwareVer": "2.4.1",
+  "deviceStatus": "Available"
+}
+
+### 3. Update wearable device (expected 200)
+PUT {{host}}/api/v1/staff/wearables/{{deviceId}}
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "batteryLevel": 88,
+  "firmwareVer": "2.4.2",
+  "deviceStatus": "Available"
+}
+
+### 4. Assign wearable device to patient (expected 200)
+POST {{host}}/api/v1/staff/wearables/{{deviceId}}/assign
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}"
+}
+
+### 5. Ingest telemetry reading via sp_ProcessTelemetryAndEmergencyResponse (expected 201)
+POST {{host}}/api/v1/telemetry/process
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "deviceId": {{deviceId}},
+  "heartRateBpm": 165,
+  "spO2Percentage": 85.0,
+  "ecgRhythm": "VTach",
+  "vehiclePlate": "AMB-101",
+  "gpsLongitude": 31.2357,
+  "gpsLatitude": 30.0444
+}
+
+### 6. View wearable fleet health summary (expected 200)
+GET {{host}}/api/v1/staff/wearables/health?lowBatteryOnly=false&lowBatteryThreshold=20
+Authorization: Bearer {{staffToken}}
+
+### 7. View telemetry stream (expected 200)
+GET {{host}}/api/v1/staff/wearables/telemetry?deviceId={{deviceId}}&limit=50
+Authorization: Bearer {{staffToken}}
+
+### 8. Return wearable device from patient (expected 200)
+POST {{host}}/api/v1/staff/wearables/{{deviceId}}/return
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}"
+}
+
+### ============================================================================
+### Emergency & Ambulance Dispatch (/api/v1/staff/emergency)
+### ============================================================================
+
+### 9. Monitor active clinical alerts (expected 200)
+GET {{host}}/api/v1/staff/emergency/alerts?includeResolved=false
+Authorization: Bearer {{staffToken}}
+
+### 10. List ambulance dispatches (expected 200)
+GET {{host}}/api/v1/staff/emergency/dispatches
+Authorization: Bearer {{staffToken}}
+
+### 11. Dispatch ambulance manually for clinical alert (expected 201)
+POST {{host}}/api/v1/staff/emergency/dispatches
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "alertId": "{{alertId}}",
+  "vehiclePlate": "AMB-202",
+  "gpsLongitude": 31.2357,
+  "gpsLatitude": 30.0444
+}
+
+### 12. Update ambulance dispatch status & GPS (expected 200)
+PATCH {{host}}/api/v1/staff/emergency/dispatches/{{dispatchId}}/status
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "dispatchStatus": "Arrived",
+  "gpsLongitude": 31.2400,
+  "gpsLatitude": 30.0500
+}
+
+### 13. Link arrived ambulance dispatch to inpatient admission (expected 201)
+POST {{host}}/api/v1/staff/emergency/dispatches/{{dispatchId}}/link-admission
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "admittingDoctorNationalId": "{{doctorNationalId}}",
+  "reason": "Emergency cardiac admission from ambulance dispatch",
+  "roomBedNo": 5
+}
+
+### 14. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/staff/emergency/alerts

@@ -1,1 +1,0 @@
-Scaffold-DbContext "Name=ConnectionStrings:Default" Microsoft.EntityFrameworkCore.SqlServer -OutputDir "Data\Entities" -Namespace "MediTrack.Data.Entities" -ContextDir "Data" -Context "AppDbContext" -ContextNamespace "MediTrack.Data" -NoOnConfiguring -Force

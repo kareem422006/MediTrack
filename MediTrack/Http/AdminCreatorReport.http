@@ -1,0 +1,143 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@callerAdminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+@existingDoctorNationalId = 22345678901234
+
+@testAdminNationalId = 29900000000001
+@testDoctorNationalId = 29900000000002
+@testStaffNationalId = 29900000000003
+
+### 1. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{callerAdminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 2. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 3. Admin creates a new Admin employee (expected 201)
+POST {{host}}/api/v1/admin/employees/admins
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{testAdminNationalId}}",
+  "username": "test.admin.29901",
+  "email": "test.admin.29901@example.com",
+  "password": "{{password}}",
+  "firstName": "Test",
+  "lastName": "CreatedAdmin",
+  "gender": "Male",
+  "birthDate": "1990-01-15",
+  "street": "10 Test St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000009001" ],
+  "hireDate": "2026-12-01",
+  "salary": 15000
+}
+
+### 4. Inspect created Admin -> createdByNationalId equals callerAdminNationalId (expected 200)
+GET {{host}}/api/v1/admin/employees/{{testAdminNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### 5. Admin creates a new Doctor employee (expected 201)
+POST {{host}}/api/v1/admin/employees/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{testDoctorNationalId}}",
+  "username": "test.doctor.29902",
+  "email": "test.doctor.29902@example.com",
+  "password": "{{password}}",
+  "firstName": "Test",
+  "lastName": "CreatedDoctor",
+  "gender": "Female",
+  "birthDate": "1988-03-20",
+  "street": "11 Test St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000009002" ],
+  "hireDate": "2026-12-01",
+  "salary": 18000,
+  "specialization": "Cardiology",
+  "licenseNo": 99000002,
+  "consultationFee": 500
+}
+
+### 6. Inspect created Doctor -> createdByNationalId is null (documented DB limitation, expected 200)
+GET {{host}}/api/v1/admin/employees/{{testDoctorNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### 7. Admin creates a new Staff employee (expected 201)
+POST {{host}}/api/v1/admin/employees/staff
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{testStaffNationalId}}",
+  "username": "test.staff.29903",
+  "email": "test.staff.29903@example.com",
+  "password": "{{password}}",
+  "firstName": "Test",
+  "lastName": "CreatedStaff",
+  "gender": "Male",
+  "birthDate": "1992-07-10",
+  "street": "12 Test St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000009003" ],
+  "hireDate": "2026-12-01",
+  "salary": 9000,
+  "jobRole": "Receptionist"
+}
+
+### 8. Inspect created Staff -> createdByNationalId is null (documented DB limitation, expected 200)
+GET {{host}}/api/v1/admin/employees/{{testStaffNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### 9. D1 report shows new admin grouped under callerAdminNationalId (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/admins-created-by-admin
+Authorization: Bearer {{adminToken}}
+
+### 10. D1 drill-down shows testAdminNationalId under callerAdminNationalId (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/admins-created-by-admin/{{callerAdminNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### 11. Promote existing Doctor to Admin (expected 200)
+PUT {{host}}/api/v1/admin/employees/{{existingDoctorNationalId}}/promote-admin
+Authorization: Bearer {{adminToken}}
+
+### 12. Inspect promoted Doctor -> createdByNationalId equals callerAdminNationalId (expected 200)
+GET {{host}}/api/v1/admin/employees/{{existingDoctorNationalId}}
+Authorization: Bearer {{adminToken}}
+
+### 13. Unauthenticated request to employee detail (expected 401)
+GET {{host}}/api/v1/admin/employees/{{testAdminNationalId}}
+
+### 14. Forbidden for non-Admin Staff role (expected 403)
+GET {{host}}/api/v1/admin/employees/{{testAdminNationalId}}
+Authorization: Bearer {{staffToken}}

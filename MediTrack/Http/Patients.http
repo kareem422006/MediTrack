@@ -1,0 +1,245 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+@newPassword = NewPassw0rd!123
+
+@patientNationalId = 12345678901234
+@staffNationalId = 32345678901234
+@doctorNationalId = 22345678901234
+@appointmentId = 1
+@invoiceId = INV-REPLACE-WITH-ID
+@newPatientId = 19900000000201
+@companyId = INS-001
+
+### 1. Login as Patient (expected 200)
+# @name loginPatient
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{patientNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
+}
+
+###
+@patientToken = {{loginPatient.response.body.accessToken}}
+
+### 2. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### ============================================================================
+### Patient Self-Service: Doctors, Appointments & Clinical Records
+### ============================================================================
+
+### 3. Search doctors (expected 200)
+GET {{host}}/api/v1/patient/doctors?specialization=Cardiology
+Authorization: Bearer {{patientToken}}
+
+### 4. Book outpatient appointment (expected 201)
+POST {{host}}/api/v1/patient/appointments
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "doctorNationalId": "{{doctorNationalId}}",
+  "appointmentDate": "2026-12-28",
+  "appointmentTime": "14:00:00",
+  "reason": "Annual checkup"
+}
+
+### 5. List own appointments (expected 200)
+GET {{host}}/api/v1/patient/appointments
+Authorization: Bearer {{patientToken}}
+
+### 6. Reschedule own appointment (expected 200)
+PUT {{host}}/api/v1/patient/appointments/{{appointmentId}}/reschedule
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "appointmentDate": "2026-12-29",
+  "appointmentTime": "15:00:00"
+}
+
+### 7. Cancel own appointment (expected 200)
+PATCH {{host}}/api/v1/patient/appointments/{{appointmentId}}/cancel
+Authorization: Bearer {{patientToken}}
+
+### 8. View own medical records (expected 200)
+GET {{host}}/api/v1/patient/medical-records
+Authorization: Bearer {{patientToken}}
+
+### 9. View own vital signs (expected 200)
+GET {{host}}/api/v1/patient/vital-signs
+Authorization: Bearer {{patientToken}}
+
+### 10. View own test orders (expected 200)
+GET {{host}}/api/v1/patient/test-orders
+Authorization: Bearer {{patientToken}}
+
+### 11. View own prescriptions (expected 200)
+GET {{host}}/api/v1/patient/prescriptions
+Authorization: Bearer {{patientToken}}
+
+### ============================================================================
+### Patient Portal: Profile, Insurance, Admissions, Surgeries, Wearables, Billing
+### ============================================================================
+
+### 12. Get contact profile (expected 200)
+GET {{host}}/api/v1/patient/profile/contact
+Authorization: Bearer {{patientToken}}
+
+### 13. Update contact profile (expected 200)
+PUT {{host}}/api/v1/patient/profile/contact
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "street": "99 Zamalek St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000000001" ]
+}
+
+### 14. Change password (expected 200)
+POST {{host}}/api/v1/patient/profile/change-password
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "currentPassword": "{{password}}",
+  "newPassword": "{{newPassword}}",
+  "confirmNewPassword": "{{newPassword}}"
+}
+
+### 15. Get medical info & allergies (expected 200)
+GET {{host}}/api/v1/patient/profile/medical-info
+Authorization: Bearer {{patientToken}}
+
+### 16. Update emergency contact (expected 200)
+PUT {{host}}/api/v1/patient/profile/emergency-contact
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "emergencyContactName": "Mona Ali",
+  "emergencyContactPhone": "+201000000002",
+  "emergencyRelationship": "Sister"
+}
+
+### 17. View insurance details (expected 200)
+GET {{host}}/api/v1/patient/insurance
+Authorization: Bearer {{patientToken}}
+
+### 18. View admissions (expected 200)
+GET {{host}}/api/v1/patient/admissions
+Authorization: Bearer {{patientToken}}
+
+### 19. View surgeries (expected 200)
+GET {{host}}/api/v1/patient/surgeries
+Authorization: Bearer {{patientToken}}
+
+### 20. View wearable assignments & telemetry (expected 200)
+GET {{host}}/api/v1/patient/wearable?includeHistory=true&limit=50
+Authorization: Bearer {{patientToken}}
+
+### 21. View clinical alerts (expected 200)
+GET {{host}}/api/v1/patient/alerts
+Authorization: Bearer {{patientToken}}
+
+### 22. List own invoices (expected 200)
+GET {{host}}/api/v1/patient/invoices
+Authorization: Bearer {{patientToken}}
+
+### 23. Get invoice detail (expected 200)
+GET {{host}}/api/v1/patient/invoices/{{invoiceId}}
+Authorization: Bearer {{patientToken}}
+
+### 24. Pay own invoice via sp_RecordInvoicePayment (expected 200)
+POST {{host}}/api/v1/patient/invoices/{{invoiceId}}/pay
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "paymentMethod": "Card"
+}
+
+### ============================================================================
+### Staff Patient Registration & Insurance Management (/api/v1/staff/patients)
+### ============================================================================
+
+### 25. Staff registers a new patient (expected 201)
+POST {{host}}/api/v1/staff/patients
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{newPatientId}}",
+  "username": "patient.201",
+  "email": "patient.201@example.com",
+  "password": "{{password}}",
+  "firstName": "Kareem",
+  "lastName": "Nabil",
+  "gender": "Male",
+  "birthDate": "1993-04-12",
+  "street": "5 Garden City",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000002201" ],
+  "bloodType": "A+",
+  "allergies": [ "Penicillin" ],
+  "confirmEmailImmediately": true
+}
+
+### 26. Staff links an existing employee as a patient (expected 201)
+POST {{host}}/api/v1/staff/patients/link-employee
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{doctorNationalId}}",
+  "bloodType": "O+"
+}
+
+### 27. Staff lists insurance companies (expected 200)
+GET {{host}}/api/v1/staff/patients/insurance-companies
+Authorization: Bearer {{staffToken}}
+
+### 28. Staff gets patient details (expected 200)
+GET {{host}}/api/v1/staff/patients/{{newPatientId}}
+Authorization: Bearer {{staffToken}}
+
+### 29. Staff updates patient medical info & allergies (expected 200)
+PUT {{host}}/api/v1/staff/patients/{{newPatientId}}
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "bloodType": "A+",
+  "allergies": [ "Penicillin", "Dust" ]
+}
+
+### 30. Staff updates patient insurance (expected 200)
+PUT {{host}}/api/v1/staff/patients/{{newPatientId}}/insurance
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "companyId": "{{companyId}}",
+  "policyNo": "POL-2026-001",
+  "expiryDate": "2027-12-31"
+}
+
+### 31. Unauthenticated patient request (expected 401)
+GET {{host}}/api/v1/patient/profile/contact

@@ -1,0 +1,248 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@doctorNationalId = 22345678901234
+@patientNationalId = 12345678901234
+@appointmentId = 1
+@recordId = REC-REPLACE-WITH-ID
+@orderNo = ORD-REPLACE-WITH-NO
+@prescriptionNo = RX-REPLACE-WITH-NO
+@admissionId = ADM-REPLACE-WITH-ID
+@surgeryId = 1
+@testId = TST-001
+@orId = 1
+
+### 1. Login as Doctor (expected 200)
+# @name loginDoctor
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@doctorToken = {{loginDoctor.response.body.accessToken}}
+
+### 2. Get doctor profile & shifts (expected 200)
+GET {{host}}/api/v1/doctor/profile
+Authorization: Bearer {{doctorToken}}
+
+### 3. Get department head overview (expected 200 if Dept Head, 403 otherwise)
+GET {{host}}/api/v1/doctor/department-head/overview
+Authorization: Bearer {{doctorToken}}
+
+### 4. View doctor appointment schedule (expected 200)
+GET {{host}}/api/v1/doctor/appointments
+Authorization: Bearer {{doctorToken}}
+
+### 5. Book follow-up appointment (expected 201)
+POST {{host}}/api/v1/doctor/appointments
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "appointmentDate": "2026-12-30",
+  "appointmentTime": "11:30:00",
+  "reason": "Post-op follow-up"
+}
+
+### 6. Reschedule own appointment (expected 200)
+PUT {{host}}/api/v1/doctor/appointments/{{appointmentId}}/reschedule
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "appointmentDate": "2026-12-31",
+  "appointmentTime": "12:00:00"
+}
+
+### 7. Update appointment status -> Completed (expected 200)
+PATCH {{host}}/api/v1/doctor/appointments/{{appointmentId}}/status
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "apptStatus": "Completed"
+}
+
+### 8. Search patients (expected 200)
+GET {{host}}/api/v1/doctor/patients?search=Test
+Authorization: Bearer {{doctorToken}}
+
+### 9. Get patient clinical profile detail (expected 200)
+GET {{host}}/api/v1/doctor/patients/{{patientNationalId}}
+Authorization: Bearer {{doctorToken}}
+
+### 10. Get patient vital signs history (expected 200)
+GET {{host}}/api/v1/doctor/patients/{{patientNationalId}}/vital-signs
+Authorization: Bearer {{doctorToken}}
+
+### 11. Create medical record (expected 201)
+POST {{host}}/api/v1/doctor/medical-records
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "diagnosis": "Mild hypertension",
+  "notes": "Monitor blood pressure daily",
+  "symptoms": [ "Headache", "Dizziness" ]
+}
+
+### 12. Update medical record (expected 200)
+PUT {{host}}/api/v1/doctor/medical-records/{{recordId}}
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "diagnosis": "Controlled hypertension",
+  "notes": "Responding well to lifestyle changes",
+  "symptoms": [ "Headache" ]
+}
+
+### 13. Browse diagnostic tests catalog (expected 200)
+GET {{host}}/api/v1/doctor/diagnostic-tests
+Authorization: Bearer {{doctorToken}}
+
+### 14. Create diagnostic test order (expected 201)
+POST {{host}}/api/v1/doctor/medical-records/{{recordId}}/test-orders
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "testId": "{{testId}}"
+}
+
+### 15. Cancel diagnostic test order (expected 200)
+PATCH {{host}}/api/v1/doctor/medical-records/{{recordId}}/test-orders/{{orderNo}}/cancel
+Authorization: Bearer {{doctorToken}}
+
+### 16. View patient test results (expected 200)
+GET {{host}}/api/v1/doctor/patients/{{patientNationalId}}/test-results
+Authorization: Bearer {{doctorToken}}
+
+### 17. View medical record test results (expected 200)
+GET {{host}}/api/v1/doctor/medical-records/{{recordId}}/test-results
+Authorization: Bearer {{doctorToken}}
+
+### 18. Create prescription (expected 201)
+POST {{host}}/api/v1/doctor/medical-records/{{recordId}}/prescriptions
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "medicationName": "Amlodipine",
+  "dosage": 5.0,
+  "frequency": "Once daily",
+  "duration": "30 days",
+  "quantity": 30
+}
+
+### 19. Update prescription (expected 200)
+PUT {{host}}/api/v1/doctor/medical-records/{{recordId}}/prescriptions/{{prescriptionNo}}
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "medicationName": "Amlodipine",
+  "dosage": 10.0,
+  "frequency": "Once daily",
+  "duration": "30 days",
+  "quantity": 30
+}
+
+### 20. Cancel prescription (expected 200)
+PATCH {{host}}/api/v1/doctor/medical-records/{{recordId}}/prescriptions/{{prescriptionNo}}/cancel
+Authorization: Bearer {{doctorToken}}
+
+### 21. List ambulance dispatches (expected 200)
+GET {{host}}/api/v1/doctor/ambulance-dispatches?onlyUnadmitted=false
+Authorization: Bearer {{doctorToken}}
+
+### 22. List admissions (expected 200)
+GET {{host}}/api/v1/doctor/admissions?activeOnly=true
+Authorization: Bearer {{doctorToken}}
+
+### 23. Admit patient (expected 201)
+POST {{host}}/api/v1/doctor/admissions
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "reason": "Observation after cardiac event",
+  "roomBedNo": 10
+}
+
+### 24. Get admission by ID (expected 200)
+GET {{host}}/api/v1/doctor/admissions/{{admissionId}}
+Authorization: Bearer {{doctorToken}}
+
+### 25. Update admission (expected 200)
+PATCH {{host}}/api/v1/doctor/admissions/{{admissionId}}
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "reason": "Updated observation note",
+  "roomBedNo": 11
+}
+
+### 26. Discharge patient (expected 200)
+POST {{host}}/api/v1/doctor/admissions/{{admissionId}}/discharge
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "dischargeDate": "2026-12-20T14:00:00Z"
+}
+
+### 27. Check available operating rooms for slot (expected 200)
+GET {{host}}/api/v1/doctor/operating-rooms/available?surgeryDate=2026-12-28&startTime=09:00:00&endTime=11:00:00
+Authorization: Bearer {{doctorToken}}
+
+### 28. List doctor surgeries (expected 200)
+GET {{host}}/api/v1/doctor/surgeries
+Authorization: Bearer {{doctorToken}}
+
+### 29. Book surgery (expected 201)
+POST {{host}}/api/v1/doctor/surgeries
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "orId": {{orId}},
+  "procedureName": "Diagnostic Laparoscopy",
+  "surgeryDate": "2026-12-28",
+  "startTime": "09:00:00",
+  "endTime": "11:00:00"
+}
+
+### 30. Update surgery status (expected 200)
+PATCH {{host}}/api/v1/doctor/surgeries/{{surgeryId}}/status
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "surgeryStatus": "In Progress"
+}
+
+### 31. Reschedule surgery (expected 200)
+PUT {{host}}/api/v1/doctor/surgeries/{{surgeryId}}/reschedule
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "orId": {{orId}},
+  "surgeryDate": "2026-12-29",
+  "startTime": "10:00:00",
+  "endTime": "12:00:00"
+}
+
+### 32. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/doctor/profile

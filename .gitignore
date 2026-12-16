@@ -11,6 +11,10 @@
 *.sln.docstates
 *.env
 
+# Uploaded profile pictures
+MediTrack/Storage/ProfilePictures/*
+!MediTrack/Storage/ProfilePictures/.gitkeep
+
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
 

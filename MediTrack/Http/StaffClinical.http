@@ -1,0 +1,118 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@staffNationalId = 32345678901234
+@patientNationalId = 12345678901234
+@admissionId = ADM-REPLACE-WITH-ID
+@recordId = REC-REPLACE-WITH-ID
+@orderNo = ORD-REPLACE-WITH-NO
+@prescriptionNo = RX-REPLACE-WITH-NO
+
+### 1. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 2. Check bed availability (expected 200)
+GET {{host}}/api/v1/staff/beds/availability?fromBed=1&toBed=50
+Authorization: Bearer {{staffToken}}
+
+### 3. List active inpatient admissions (expected 200)
+GET {{host}}/api/v1/staff/admissions?activeOnly=true
+Authorization: Bearer {{staffToken}}
+
+### 4. Assign or transfer bed on admission (expected 200)
+PATCH {{host}}/api/v1/staff/admissions/{{admissionId}}/bed
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "roomBedNo": 12
+}
+
+### 5. Record patient vital signs (expected 201)
+POST {{host}}/api/v1/staff/vital-signs
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "heartRate": 76,
+  "weight": 72.5,
+  "temperature": 36.8,
+  "oxygenSaturation": 98.5,
+  "bloodPressure": "120/80"
+}
+
+### 6. Search patients (expected 200)
+GET {{host}}/api/v1/staff/patients?search=Test
+Authorization: Bearer {{staffToken}}
+
+### 7. Get patient clinical support summary (expected 200)
+GET {{host}}/api/v1/staff/patients/{{patientNationalId}}/clinical-summary
+Authorization: Bearer {{staffToken}}
+
+### 8. List pending diagnostic test orders (expected 200)
+GET {{host}}/api/v1/staff/test-orders/pending
+Authorization: Bearer {{staffToken}}
+
+### 9. List all diagnostic test orders (expected 200)
+GET {{host}}/api/v1/staff/test-orders?patientNationalId={{patientNationalId}}
+Authorization: Bearer {{staffToken}}
+
+### 10. Update test order status (expected 200)
+PATCH {{host}}/api/v1/staff/test-orders/{{recordId}}/{{orderNo}}/status
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "orderStatus": "In Progress"
+}
+
+### 11. Upload test order result -> Completed (expected 200)
+PUT {{host}}/api/v1/staff/test-orders/{{recordId}}/{{orderNo}}/result
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "resultValue": "13.8 g/dL",
+  "resultNotes": "Within normal range"
+}
+
+### 12. List active prescriptions (expected 200)
+GET {{host}}/api/v1/staff/prescriptions/active?patientNationalId={{patientNationalId}}
+Authorization: Bearer {{staffToken}}
+
+### 13. View patient allergies before dispensing (expected 200)
+GET {{host}}/api/v1/staff/patients/{{patientNationalId}}/allergies
+Authorization: Bearer {{staffToken}}
+
+### 14. Dispense prescription (AllergiesVerified=true required, expected 200)
+POST {{host}}/api/v1/staff/prescriptions/{{recordId}}/{{prescriptionNo}}/dispense
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "allergiesVerified": true
+}
+
+### 15. Update prescription status (expected 200)
+PATCH {{host}}/api/v1/staff/prescriptions/{{recordId}}/{{prescriptionNo}}/status
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "rxStatus": "Ready"
+}
+
+### 16. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/staff/beds/availability

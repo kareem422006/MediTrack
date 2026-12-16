@@ -1,0 +1,111 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+@adminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+
+### 1. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 2. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 3. Statistics catalog (expected 200)
+GET {{host}}/api/v1/admin/statistics/catalog
+Authorization: Bearer {{adminToken}}
+
+### 4. M1 Workforce overview (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/workforce
+Authorization: Bearer {{adminToken}}
+
+### 5. M2 Salaries & consultation fees (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/salaries
+Authorization: Bearer {{adminToken}}
+
+### 6. M3 Patient demographics & coverage (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/patients
+Authorization: Bearer {{adminToken}}
+
+### 7. M4 Appointments - all time (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/appointments
+Authorization: Bearer {{adminToken}}
+
+### 8. M4 Appointments - date filtered (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/appointments?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### 9. M5 Billing - all time (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/billing
+Authorization: Bearer {{adminToken}}
+
+### 10. M5 Billing - date filtered (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/billing?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### 11. M6 Admissions - all time (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/admissions
+Authorization: Bearer {{adminToken}}
+
+### 12. M6 Admissions - date filtered (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/admissions?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### 13. M7 Surgeries - all time (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/surgeries
+Authorization: Bearer {{adminToken}}
+
+### 14. M7 Surgeries - date filtered (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/surgeries?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### 15. M8 Pharmacy & Lab - all time (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/pharmacy-and-lab
+Authorization: Bearer {{adminToken}}
+
+### 16. M8 Pharmacy & Lab - date filtered (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/pharmacy-and-lab?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### 17. M9 Emergency & Telemetry - all time (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/emergency-telemetry
+Authorization: Bearer {{adminToken}}
+
+### 18. M9 Emergency & Telemetry - date filtered (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/emergency-telemetry?fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{adminToken}}
+
+### 19. M10 Facilities, Wearables & Insurance (expected 200)
+GET {{host}}/api/v1/admin/statistics/managerial/facilities
+Authorization: Bearer {{adminToken}}
+
+### 20. Invalid date range toDate < fromDate (expected 400)
+GET {{host}}/api/v1/admin/statistics/managerial/appointments?fromDate=2026-12-31&toDate=2026-01-01
+Authorization: Bearer {{adminToken}}
+
+### 21. Unauthenticated access (expected 401)
+GET {{host}}/api/v1/admin/statistics/managerial/workforce
+
+### 22. Forbidden for non-Admin Staff role (expected 403)
+GET {{host}}/api/v1/admin/statistics/managerial/workforce
+Authorization: Bearer {{staffToken}}

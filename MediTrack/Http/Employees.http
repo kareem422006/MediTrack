@@ -1,0 +1,162 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@adminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+@newAdminId = 29900000000101
+@newDoctorId = 29900000000102
+@newStaffId = 29900000000103
+
+### 1. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 2. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 3. Search employee directory (expected 200)
+GET {{host}}/api/v1/admin/employees?page=1&pageSize=20
+Authorization: Bearer {{adminToken}}
+
+### 4. Create Admin account (expected 201)
+POST {{host}}/api/v1/admin/employees/admins
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{newAdminId}}",
+  "username": "emp.admin.101",
+  "email": "emp.admin.101@example.com",
+  "password": "{{password}}",
+  "firstName": "Nadia",
+  "lastName": "Hassan",
+  "gender": "Female",
+  "birthDate": "1990-02-14",
+  "street": "10 Zamalek St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000001101" ],
+  "hireDate": "2026-12-01",
+  "salary": 16000
+}
+
+### 5. Create Doctor account (expected 201)
+POST {{host}}/api/v1/admin/employees/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{newDoctorId}}",
+  "username": "emp.doctor.102",
+  "email": "emp.doctor.102@example.com",
+  "password": "{{password}}",
+  "firstName": "Omar",
+  "lastName": "Samir",
+  "gender": "Male",
+  "birthDate": "1986-06-11",
+  "street": "20 Dokki St",
+  "city": "Giza",
+  "governorate": "Giza",
+  "phoneNumbers": [ "+201000001102" ],
+  "hireDate": "2026-12-01",
+  "salary": 20000,
+  "specialization": "Neurology",
+  "licenseNo": 99000102,
+  "consultationFee": 450
+}
+
+### 6. Create Staff account (expected 201)
+POST {{host}}/api/v1/admin/employees/staff
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nationalId": "{{newStaffId}}",
+  "username": "emp.staff.103",
+  "email": "emp.staff.103@example.com",
+  "password": "{{password}}",
+  "firstName": "Salma",
+  "lastName": "Tarek",
+  "gender": "Female",
+  "birthDate": "1994-09-03",
+  "street": "30 Nasr City",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201000001103" ],
+  "hireDate": "2026-12-01",
+  "salary": 8500,
+  "jobRole": "Lab Technician"
+}
+
+### 7. Get employee detail by nationalId (expected 200)
+GET {{host}}/api/v1/admin/employees/{{newAdminId}}
+Authorization: Bearer {{adminToken}}
+
+### 8. Update employee salary and address (expected 200)
+PUT {{host}}/api/v1/admin/employees/{{newStaffId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "salary": 9200,
+  "city": "New Cairo"
+}
+
+### 9. Assign or transfer employee department (expected 200)
+PUT {{host}}/api/v1/admin/employees/{{newStaffId}}/department
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "deptId": 1
+}
+
+### 10. Promote active Doctor to Admin (expected 200)
+PUT {{host}}/api/v1/admin/employees/{{newDoctorId}}/promote-admin
+Authorization: Bearer {{adminToken}}
+
+### 11. Revoke Admin role from dual-role Doctor (expected 200)
+DELETE {{host}}/api/v1/admin/employees/{{newDoctorId}}/admin-role
+Authorization: Bearer {{adminToken}}
+
+### 12. Deactivate employee account (expected 200)
+PATCH {{host}}/api/v1/admin/employees/{{newStaffId}}/deactivate
+Authorization: Bearer {{adminToken}}
+
+### 13. Reactivate employee account (expected 200)
+PATCH {{host}}/api/v1/admin/employees/{{newStaffId}}/reactivate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "newPassword": "{{password}}",
+  "confirmEmailImmediately": true
+}
+
+### 14. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/admin/employees
+
+### 15. Forbidden for Staff role (expected 403)
+GET {{host}}/api/v1/admin/employees
+Authorization: Bearer {{staffToken}}

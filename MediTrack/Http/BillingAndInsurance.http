@@ -1,0 +1,164 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@adminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+@patientNationalId = 12345678901234
+@invoiceId = INV-REPLACE-WITH-ID
+@companyId = INS-001
+
+### 1. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 2. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### ============================================================================
+### Staff Billing (/api/v1/staff/invoices)
+### ============================================================================
+
+### 3. List invoices (expected 200)
+GET {{host}}/api/v1/staff/invoices?patientNationalId={{patientNationalId}}
+Authorization: Bearer {{staffToken}}
+
+### 4. Create manual invoice (expected 201)
+POST {{host}}/api/v1/staff/invoices
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "lineItems": [
+    {
+      "description": "Cardiology Consultation",
+      "quantity": 1,
+      "unitPrice": 500.00
+    }
+  ]
+}
+
+### 5. Generate insured patient invoice via sp_GenerateInsuredPatientInvoice (expected 201)
+POST {{host}}/api/v1/staff/invoices/generate-insured
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}"
+}
+
+### 6. Get invoice detail (expected 200)
+GET {{host}}/api/v1/staff/invoices/{{invoiceId}}
+Authorization: Bearer {{staffToken}}
+
+### 7. Apply patient's active insurance to invoice (expected 200)
+POST {{host}}/api/v1/staff/invoices/{{invoiceId}}/apply-insurance
+Authorization: Bearer {{staffToken}}
+
+### 8. Adjust invoice line items (expected 200)
+PUT {{host}}/api/v1/staff/invoices/{{invoiceId}}
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "lineItems": [
+    {
+      "description": "Cardiology Consultation (Adjusted)",
+      "quantity": 1,
+      "unitPrice": 450.00
+    }
+  ]
+}
+
+### 9. Update invoice status (expected 200)
+PATCH {{host}}/api/v1/staff/invoices/{{invoiceId}}/status
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "invoiceStatus": "Pending"
+}
+
+### 10. Record in-person payment via sp_RecordInvoicePayment (expected 200)
+POST {{host}}/api/v1/staff/invoices/{{invoiceId}}/pay
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "paymentMethod": "Cash"
+}
+
+### 11. Cancel invoice (expected 200)
+POST {{host}}/api/v1/staff/invoices/{{invoiceId}}/cancel
+Authorization: Bearer {{staffToken}}
+
+### ============================================================================
+### Insurance Companies (/api/v1/insurance-companies)
+### ============================================================================
+
+### 12. List insurance companies (Admin, Staff; expected 200)
+GET {{host}}/api/v1/insurance-companies?page=1&pageSize=20
+Authorization: Bearer {{staffToken}}
+
+### 13. Get insurance company by ID (expected 200)
+GET {{host}}/api/v1/insurance-companies/{{companyId}}
+Authorization: Bearer {{staffToken}}
+
+### 14. Create insurance company (Admin only; expected 201)
+POST {{host}}/api/v1/insurance-companies
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "companyId": "INS-TEST-01",
+  "companyName": "Nile Health Insurance",
+  "address": "100 Nile Corniche, Cairo",
+  "email": "claims@nilehealth.example.com",
+  "phoneNo": "+20227000001",
+  "discountPercentage": 20.00,
+  "coverageLimit": 50000.00,
+  "policyType": "Corporate"
+}
+
+### 15. Update insurance company (Admin only; expected 200)
+PUT {{host}}/api/v1/insurance-companies/INS-TEST-01
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "companyName": "Nile Health Insurance",
+  "address": "101 Nile Corniche, Cairo",
+  "email": "claims@nilehealth.example.com",
+  "phoneNo": "+20227000001",
+  "discountPercentage": 25.00,
+  "coverageLimit": 60000.00,
+  "policyType": "Corporate"
+}
+
+### 16. Delete insurance company (Admin only; expected 200)
+DELETE {{host}}/api/v1/insurance-companies/INS-TEST-01
+Authorization: Bearer {{adminToken}}
+
+### 17. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/staff/invoices

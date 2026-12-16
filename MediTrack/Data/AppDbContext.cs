@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using MediTrack.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace MediTrack.Data;
 
@@ -72,6 +73,10 @@ public partial class AppDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder
+            .HasFullTextCatalog("db86605")
+            .IsDefault();
+
         modelBuilder.Entity<Admin>(entity =>
         {
             entity.HasKey(e => e.NationalId);
@@ -104,6 +109,10 @@ public partial class AppDbContext : DbContext
             entity.HasIndex(e => e.DispatchId, "Dispatch_ID_Admission")
                 .IsUnique()
                 .HasFilter("([Dispatch_ID] IS NOT NULL)");
+
+            entity.HasIndex(e => e.AdmittingDoctor, "IX_Admission_Doctor");
+
+            entity.HasIndex(e => new { e.PatientNationalId, e.AdmissionDate }, "IX_Admission_Patient").IsDescending(false, true);
 
             entity.HasIndex(e => e.RoomBedNo, "UX_Admission_Active_RoomBed")
                 .IsUnique()
@@ -160,6 +169,8 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => e.AlertId, "Alert_id_Ambulance_Dispatch").IsUnique();
 
+            entity.HasIndex(e => e.DispatchedBy, "IX_Ambulance_Dispatched_by");
+
             entity.Property(e => e.DispatchId)
                 .ValueGeneratedNever()
                 .HasColumnName("Dispatch_ID");
@@ -199,6 +210,10 @@ public partial class AppDbContext : DbContext
         modelBuilder.Entity<Appointment>(entity =>
         {
             entity.ToTable("Appointment");
+
+            entity.HasIndex(e => new { e.DoctorNationalId, e.AppointmentDate, e.AppointmentTime }, "IX_Appointment_Doctor_Date");
+
+            entity.HasIndex(e => new { e.PatientNationalId, e.AppointmentDate }, "IX_Appointment_Patient").IsDescending(false, true);
 
             entity.HasIndex(e => new { e.DoctorNationalId, e.AppointmentDate, e.AppointmentTime }, "UX_Appointment_Doctor_ActiveSlot")
                 .IsUnique()
@@ -243,6 +258,12 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.AlertId);
 
             entity.ToTable("Clinical_alert", tb => tb.HasTrigger("TR_Clinical_alert_Verify_Device_Assignment"));
+
+            entity.HasIndex(e => new { e.PatientNationalId, e.TriggeredAt }, "IX_Clinical_alert_Patient").IsDescending(false, true);
+
+            entity.HasIndex(e => e.ReviewedBy, "IX_Clinical_alert_ReviewedBy").HasFilter("([Reviewed_by] IS NOT NULL)");
+
+            entity.HasIndex(e => new { e.TeleDeviceId, e.TeleReadingTime }, "IX_Clinical_alert_Telemetry");
 
             entity.Property(e => e.AlertId)
                 .HasMaxLength(50)
@@ -333,6 +354,8 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Device_Assignment");
 
+            entity.HasIndex(e => new { e.DeviceId, e.IssuedDate }, "IX_Device_Assignment_Device").IsDescending(false, true);
+
             entity.HasIndex(e => e.DeviceId, "UX_Device_Assignment_Active_Device")
                 .IsUnique()
                 .HasFilter("([Returned_date] IS NULL)");
@@ -345,8 +368,8 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.IssuedDate).HasColumnName("Issued_date");
             entity.Property(e => e.ReturnedDate).HasColumnName("Returned_date");
 
-            entity.HasOne(d => d.Device).WithMany(p => p.DeviceAssignments)
-                .HasForeignKey(d => d.DeviceId)
+            entity.HasOne(d => d.Device).WithOne(p => p.DeviceAssignment)
+                .HasForeignKey<DeviceAssignment>(d => d.DeviceId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Device_Assignment_Wearable_Device");
 
@@ -416,6 +439,8 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Employee", tb => tb.HasTrigger("TR_Employee_Protect_Dept_Head"));
 
+            entity.HasIndex(e => e.DeptId, "IX_Employee_Dept_ID").HasFilter("([Dept_ID] IS NOT NULL)");
+
             entity.Property(e => e.NationalId)
                 .HasMaxLength(20)
                 .IsUnicode(false)
@@ -478,6 +503,12 @@ public partial class AppDbContext : DbContext
         modelBuilder.Entity<Invoice>(entity =>
         {
             entity.ToTable("Invoice");
+
+            entity.HasIndex(e => e.CompanyId, "IX_Invoice_Company").HasFilter("([Company_id] IS NOT NULL)");
+
+            entity.HasIndex(e => e.CreatedBy, "IX_Invoice_Created_by");
+
+            entity.HasIndex(e => new { e.PatientNationalId, e.IssueDate }, "IX_Invoice_Patient").IsDescending(false, true);
 
             entity.Property(e => e.InvoiceId)
                 .HasMaxLength(30)
@@ -554,6 +585,10 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Medical_record");
 
+            entity.HasIndex(e => e.DoctorNationalId, "IX_Medical_record_Doctor");
+
+            entity.HasIndex(e => new { e.PatientNationalId, e.RecordDate }, "IX_Medical_record_Patient").IsDescending(false, true);
+
             entity.Property(e => e.RecordId)
                 .HasMaxLength(50)
                 .IsUnicode(false)
@@ -615,6 +650,8 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Operating_room");
 
+            entity.HasIndex(e => e.DeptId, "IX_Operating_room_Dept");
+
             entity.HasIndex(e => e.OrName, "OR_Name_Operating_room").IsUnique();
 
             entity.Property(e => e.OrId)
@@ -641,6 +678,10 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.NationalId);
 
             entity.ToTable("Patient");
+
+            entity.HasIndex(e => e.CompanyId, "IX_Patient_Company").HasFilter("([Company_id] IS NOT NULL)");
+
+            entity.HasIndex(e => e.RegisteredBy, "IX_Patient_Registered_by").HasFilter("([Registered_by] IS NOT NULL)");
 
             entity.Property(e => e.NationalId)
                 .HasMaxLength(20)
@@ -753,6 +794,10 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(40)
                 .IsUnicode(false)
                 .HasColumnName("Middle_Name");
+            entity.Property(e => e.ProfilePic)
+                .HasMaxLength(40)
+                .IsUnicode(false)
+                .HasColumnName("Profile_pic");
             entity.Property(e => e.Street)
                 .HasMaxLength(150)
                 .IsUnicode(false);
@@ -818,6 +863,10 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => new { e.PrescriptionNo, e.RecordId });
 
             entity.ToTable("Prescription");
+
+            entity.HasIndex(e => e.DispensedBy, "IX_Prescription_Dispensed_by").HasFilter("([Dispensed_by] IS NOT NULL)");
+
+            entity.HasIndex(e => e.RecordId, "IX_Prescription_Record");
 
             entity.Property(e => e.PrescriptionNo)
                 .HasMaxLength(50)
@@ -910,6 +959,12 @@ public partial class AppDbContext : DbContext
         {
             entity.ToTable("Surgery", tb => tb.HasTrigger("TR_Surgery_Prevent_OR_Overlap"));
 
+            entity.HasIndex(e => new { e.DoctorNationalId, e.StartDatetime }, "IX_Surgery_Doctor_Start");
+
+            entity.HasIndex(e => new { e.OrId, e.StartDatetime }, "IX_Surgery_OR_Start");
+
+            entity.HasIndex(e => new { e.PatientNationalId, e.StartDatetime }, "IX_Surgery_Patient_Start").IsDescending(false, true);
+
             entity.Property(e => e.SurgeryId)
                 .ValueGeneratedNever()
                 .HasColumnName("Surgery_ID");
@@ -959,6 +1014,8 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Telemetry_reading");
 
+            entity.HasIndex(e => new { e.DeviceId, e.ReadingTime }, "IX_Telemetry_Device_Time").IsDescending(false, true);
+
             entity.Property(e => e.ReadingTime)
                 .HasColumnType("datetime")
                 .HasColumnName("Reading_time");
@@ -981,6 +1038,12 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => new { e.OrderNo, e.RecordId });
 
             entity.ToTable("Test_order");
+
+            entity.HasIndex(e => e.PerformedBy, "IX_Test_order_Performed_by").HasFilter("([Performed_by] IS NOT NULL)");
+
+            entity.HasIndex(e => e.RecordId, "IX_Test_order_Record");
+
+            entity.HasIndex(e => e.TestId, "IX_Test_order_Test");
 
             entity.Property(e => e.OrderNo)
                 .HasMaxLength(20)
@@ -1037,6 +1100,10 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Vital_signs");
 
+            entity.HasIndex(e => new { e.NationalId, e.RecordedAt }, "IX_Vital_signs_Patient_Time").IsDescending(false, true);
+
+            entity.HasIndex(e => e.RecordedBy, "IX_Vital_signs_Recorded_by").HasFilter("([Recorded_by] IS NOT NULL)");
+
             entity.HasIndex(e => new { e.TeleReadingTime, e.TeleDeviceId }, "Tele_Device_id_Vital_signs")
                 .IsUnique()
                 .HasFilter("([Tele_Reading_time] IS NOT NULL AND [Tele_Device_id] IS NOT NULL)");
@@ -1082,6 +1149,8 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.DeviceId);
 
             entity.ToTable("Wearable_Device");
+
+            entity.HasIndex(e => e.ConfiguredBy, "IX_Wearable_Device_ConfigBy");
 
             entity.HasIndex(e => e.SerialCode, "Serial_code_Wearable_Device").IsUnique();
 

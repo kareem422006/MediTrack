@@ -1,9 +1,23 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text;
-using MediTrack.Controllers;
 using MediTrack.Data;
-using MediTrack.Dtos;
-using MediTrack.Services;
+using MediTrack.Features.Appointments;
+using MediTrack.Features.Auth;
+using MediTrack.Features.Billing;
+using MediTrack.Features.Departments;
+using MediTrack.Features.DiagnosticTests;
+using MediTrack.Features.Doctors;
+using MediTrack.Features.Emergency;
+using MediTrack.Features.Employees;
+using MediTrack.Features.Insurance;
+using MediTrack.Features.OperatingRooms;
+using MediTrack.Features.Patients;
+using MediTrack.Features.Profile;
+using MediTrack.Features.ProfilePictures;
+using MediTrack.Features.Reports;
+using MediTrack.Features.Staff;
+using MediTrack.Features.Statistics;
+using MediTrack.Features.Wearables;
 using MediTrack.Settings;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -17,8 +31,10 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 
 builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"));
 builder.Services.Configure<BrevoSettings>(builder.Configuration.GetSection("Brevo"));
+builder.Services.Configure<ProfilePictureSettings>(builder.Configuration.GetSection("ProfilePictures"));
 
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<ProfilePictureService>();
 builder.Services.AddScoped<AccountGuardService>();
 builder.Services.AddScoped<ProfileService>();
 builder.Services.AddScoped<AdminEmployeeService>();
@@ -27,6 +43,8 @@ builder.Services.AddScoped<OperatingRoomService>();
 builder.Services.AddScoped<DiagnosticTestService>();
 builder.Services.AddScoped<InsuranceCompanyService>();
 builder.Services.AddScoped<OperationalReportService>();
+builder.Services.AddScoped<ManagerialStatisticsService>();
+builder.Services.AddScoped<DetailedStatisticsService>();
 builder.Services.AddScoped<DepartmentHeadShiftService>();
 builder.Services.AddScoped<StaffAppointmentService>();
 builder.Services.AddScoped<PasswordService>();

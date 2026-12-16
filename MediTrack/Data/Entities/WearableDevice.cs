@@ -21,7 +21,7 @@ public partial class WearableDevice
 
     public virtual Staff ConfiguredByNavigation { get; set; } = null!;
 
-    public virtual ICollection<DeviceAssignment> DeviceAssignments { get; set; } = new List<DeviceAssignment>();
+    public virtual DeviceAssignment? DeviceAssignment { get; set; }
 
     public virtual ICollection<TelemetryReading> TelemetryReadings { get; set; } = new List<TelemetryReading>();
 }

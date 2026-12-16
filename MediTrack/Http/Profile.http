@@ -1,0 +1,91 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+@newPassword = NewPassw0rd!123
+
+@adminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+@patientNationalId = 12345678901234
+
+### 1. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 2. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 3. Login as Patient (expected 200)
+# @name loginPatient
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{patientNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
+}
+
+###
+@patientToken = {{loginPatient.response.body.accessToken}}
+
+### 4. Get own profile as Staff (expected 200)
+GET {{host}}/api/v1/profile/me
+Authorization: Bearer {{staffToken}}
+
+### 5. Get own profile as Admin (expected 200)
+GET {{host}}/api/v1/profile/me
+Authorization: Bearer {{adminToken}}
+
+### 6. Get own shifts with optional date & type filter (expected 200)
+GET {{host}}/api/v1/profile/me/shifts?fromDate=2026-12-01&toDate=2026-12-31
+Authorization: Bearer {{staffToken}}
+
+### 7. Update own contact info (expected 200)
+PUT {{host}}/api/v1/profile/me/contact
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "street": "45 Maadi St",
+  "city": "Cairo",
+  "governorate": "Cairo",
+  "phoneNumbers": [ "+201099998888", "+201122223333" ]
+}
+
+### 8. Change own password (expected 200)
+PUT {{host}}/api/v1/profile/me/password
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "currentPassword": "{{password}}",
+  "newPassword": "{{newPassword}}",
+  "confirmNewPassword": "{{newPassword}}"
+}
+
+### 9. Unauthenticated profile request (expected 401)
+GET {{host}}/api/v1/profile/me
+
+### 10. Forbidden for Patient role (expected 403)
+GET {{host}}/api/v1/profile/me
+Authorization: Bearer {{patientToken}}

@@ -1,0 +1,203 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@patientNationalId = 12345678901234
+@otherPatientNationalId = 19900000000002
+@doctorNationalId = 22345678901234
+@staffNationalId = 32345678901234
+@adminNationalId = 42345678901234
+@unknownNationalId = 99999999999999
+
+### 1. Login as Patient (expected 200)
+# @name loginPatient
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{patientNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Patient"
+}
+
+###
+@patientToken = {{loginPatient.response.body.accessToken}}
+
+### 2. Login as Doctor (expected 200)
+# @name loginDoctor
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{doctorNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@doctorToken = {{loginDoctor.response.body.accessToken}}
+
+### 3. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 4. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 5. Get own picture info before upload (expected 200, HasCustomPicture=false)
+GET {{host}}/api/v1/profile-picture/me/info
+Authorization: Bearer {{patientToken}}
+
+### 6. Get own picture as Patient before upload -> none set (expected 404)
+GET {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+
+### 7. Get own picture as Doctor before upload -> none set (expected 404)
+GET {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{doctorToken}}
+
+### 8. Upload valid PNG as Patient (expected 200, HasCustomPicture=true)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary
+Content-Disposition: form-data; name="file"; filename="avatar.png"
+Content-Type: image/png
+
+< ./TestAssets/avatar.png
+--MediTrackBoundary--
+
+### 9. Get own picture after upload -> custom JPEG (expected 200, image/jpeg)
+GET {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+
+### 10. Upload second picture to replace the existing one (expected 200)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary
+Content-Disposition: form-data; name="file"; filename="avatar.png"
+Content-Type: image/png
+
+< ./TestAssets/avatar.png
+--MediTrackBoundary--
+
+### 11. Staff views another person's profile picture (expected 200)
+GET {{host}}/api/v1/profile-picture/{{patientNationalId}}
+Authorization: Bearer {{staffToken}}
+
+### 12. Patient tries to view another patient's profile picture (expected 403)
+GET {{host}}/api/v1/profile-picture/{{otherPatientNationalId}}
+Authorization: Bearer {{patientToken}}
+
+### 13. Patient views a Doctor's profile picture (expected 200)
+GET {{host}}/api/v1/profile-picture/{{doctorNationalId}}
+Authorization: Bearer {{patientToken}}
+
+### 14. Unknown nationalId (expected 404)
+GET {{host}}/api/v1/profile-picture/{{unknownNationalId}}
+Authorization: Bearer {{staffToken}}
+
+### 15. Upload without file part (expected 400)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary--
+
+### 16. Upload file over 1 MiB (expected 400; generate TestAssets/big.jpg locally first)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary
+Content-Disposition: form-data; name="file"; filename="big.jpg"
+Content-Type: image/jpeg
+
+< ./TestAssets/big.jpg
+--MediTrackBoundary--
+
+### 17. Upload plain text renamed to .png (expected 400)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary
+Content-Disposition: form-data; name="file"; filename="not-an-image.png"
+Content-Type: image/png
+
+< ./TestAssets/not-an-image.png
+--MediTrackBoundary--
+
+### 18. Upload SVG file (expected 400)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary
+Content-Disposition: form-data; name="file"; filename="vector.svg"
+Content-Type: image/svg+xml
+
+< ./TestAssets/sample.svg
+--MediTrackBoundary--
+
+### 19. Upload tiny 32x32 image below 64px minimum (expected 400)
+PUT {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+Content-Type: multipart/form-data; boundary=MediTrackBoundary
+
+--MediTrackBoundary
+Content-Disposition: form-data; name="file"; filename="tiny.png"
+Content-Type: image/png
+
+< ./TestAssets/tiny.png
+--MediTrackBoundary--
+
+### 20. Delete own profile picture (expected 200)
+DELETE {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+
+### 21. Delete own profile picture again - idempotent (expected 200)
+DELETE {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+
+### 22. Get own picture after delete -> none set (expected 404; frontend renders default)
+GET {{host}}/api/v1/profile-picture/me
+Authorization: Bearer {{patientToken}}
+
+### 23. Unauthenticated GET me/info (expected 401)
+GET {{host}}/api/v1/profile-picture/me/info
+
+### 24. Unauthenticated GET me (expected 401)
+GET {{host}}/api/v1/profile-picture/me
+
+### 25. Unauthenticated GET by nationalId (expected 401)
+GET {{host}}/api/v1/profile-picture/{{doctorNationalId}}
+
+### 26. Unauthenticated PUT me (expected 401)
+PUT {{host}}/api/v1/profile-picture/me
+
+### 27. Unauthenticated DELETE me (expected 401)
+DELETE {{host}}/api/v1/profile-picture/me

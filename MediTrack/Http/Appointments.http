@@ -1,0 +1,64 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@staffNationalId = 32345678901234
+@patientNationalId = 12345678901234
+@doctorNationalId = 22345678901234
+@appointmentId = 1
+
+### 1. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 2. Search staff-managed appointments (expected 200)
+GET {{host}}/api/v1/staff/appointments?page=1&pageSize=20
+Authorization: Bearer {{staffToken}}
+
+### 3. Book appointment via sp_BookAppointment (expected 201)
+# @name bookAppointment
+POST {{host}}/api/v1/staff/appointments
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "patientNationalId": "{{patientNationalId}}",
+  "doctorNationalId": "{{doctorNationalId}}",
+  "appointmentDate": "2026-12-28",
+  "appointmentTime": "10:30:00",
+  "reason": "Routine cardiology follow-up"
+}
+
+### 4. Get appointment by ID (expected 200)
+GET {{host}}/api/v1/staff/appointments/{{appointmentId}}
+Authorization: Bearer {{staffToken}}
+
+### 5. Reschedule Scheduled appointment (expected 200)
+PUT {{host}}/api/v1/staff/appointments/{{appointmentId}}/reschedule
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "appointmentDate": "2026-12-29",
+  "appointmentTime": "11:00:00"
+}
+
+### 6. Check-in Scheduled appointment -> Checked-In (expected 200)
+PATCH {{host}}/api/v1/staff/appointments/{{appointmentId}}/check-in
+Authorization: Bearer {{staffToken}}
+
+### 7. Cancel appointment -> Cancelled (expected 200)
+PATCH {{host}}/api/v1/staff/appointments/{{appointmentId}}/cancel
+Authorization: Bearer {{staffToken}}
+
+### 8. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/staff/appointments

@@ -1,0 +1,103 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+@adminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+
+### 1. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 2. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### 3. D1 Admins created by admin - default (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/admins-created-by-admin
+Authorization: Bearer {{adminToken}}
+
+### 4. D1 Admins created by admin - sorted & paged (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/admins-created-by-admin?sortBy=AdminName&sortDir=asc&page=2&pageSize=5
+Authorization: Bearer {{adminToken}}
+
+### 5. D1 Drill-down for specific admin (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/admins-created-by-admin/{{adminNationalId}}?sortBy=Salary&sortDir=desc
+Authorization: Bearer {{adminToken}}
+
+### 6. D2 Department workload - default (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/department-workload
+Authorization: Bearer {{adminToken}}
+
+### 7. D2 Department workload - sorted & paged (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/department-workload?sortBy=Surgeries&sortDir=desc&page=2&pageSize=5
+Authorization: Bearer {{adminToken}}
+
+### 8. D3 Doctor performance - default (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/doctor-performance
+Authorization: Bearer {{adminToken}}
+
+### 9. D3 Doctor performance - sorted, filtered & paged (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/doctor-performance?sortBy=EstimatedRevenue&sortDir=desc&page=2&pageSize=5
+Authorization: Bearer {{adminToken}}
+
+### 10. D4 Appointments over time - groupBy=month (default, expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/appointments-over-time?groupBy=month
+Authorization: Bearer {{adminToken}}
+
+### 11. D4 Appointments over time - groupBy=week (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/appointments-over-time?groupBy=week&sortBy=Total&sortDir=desc
+Authorization: Bearer {{adminToken}}
+
+### 12. D4 Appointments over time - groupBy=day (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/appointments-over-time?groupBy=day&page=1&pageSize=5
+Authorization: Bearer {{adminToken}}
+
+### 13. D5 Billing breakdown - groupBy=company (default, expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/billing-breakdown?groupBy=company
+Authorization: Bearer {{adminToken}}
+
+### 14. D5 Billing breakdown - groupBy=status (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/billing-breakdown?groupBy=status&sortBy=Invoices&sortDir=desc
+Authorization: Bearer {{adminToken}}
+
+### 15. D5 Billing breakdown - groupBy=month (expected 200)
+GET {{host}}/api/v1/admin/statistics/detailed/billing-breakdown?groupBy=month&page=1&pageSize=5
+Authorization: Bearer {{adminToken}}
+
+### 16. Invalid sortBy column (expected 400)
+GET {{host}}/api/v1/admin/statistics/detailed/doctor-performance?sortBy=NonExistentColumn
+Authorization: Bearer {{adminToken}}
+
+### 17. Invalid groupBy value on D4 (expected 400)
+GET {{host}}/api/v1/admin/statistics/detailed/appointments-over-time?groupBy=quarter
+Authorization: Bearer {{adminToken}}
+
+### 18. Invalid groupBy value on D5 (expected 400)
+GET {{host}}/api/v1/admin/statistics/detailed/billing-breakdown?groupBy=patient
+Authorization: Bearer {{adminToken}}
+
+### 19. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/admin/statistics/detailed/department-workload
+
+### 20. Forbidden for non-Admin Staff role (expected 403)
+GET {{host}}/api/v1/admin/statistics/detailed/department-workload
+Authorization: Bearer {{staffToken}}

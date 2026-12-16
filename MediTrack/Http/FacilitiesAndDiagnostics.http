@@ -1,0 +1,130 @@
+@host = https://localhost:7190
+@password = Passw0rd!123
+
+@adminNationalId = 42345678901234
+@staffNationalId = 32345678901234
+@deptId = 1
+
+### 1. Login as Admin (expected 200)
+# @name loginAdmin
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{adminNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.accessToken}}
+
+### 2. Login as Staff (expected 200)
+# @name loginStaff
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "{{staffNationalId}}",
+  "password": "{{password}}",
+  "loginAs": "Employee"
+}
+
+###
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### ============================================================================
+### Operating Rooms (/api/v1/operating-rooms)
+### ============================================================================
+
+### 3. List operating rooms (Admin, Doctor, Staff; expected 200)
+GET {{host}}/api/v1/operating-rooms
+Authorization: Bearer {{staffToken}}
+
+### 4. Get operating room by ID (expected 200)
+GET {{host}}/api/v1/operating-rooms/1
+Authorization: Bearer {{staffToken}}
+
+### 5. Create operating room (Admin only; expected 201)
+POST {{host}}/api/v1/operating-rooms
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "orId": 99,
+  "orName": "OR-99",
+  "orStatus": "Available",
+  "floor": 2,
+  "deptId": {{deptId}}
+}
+
+### 6. Update operating room (Admin only; expected 200)
+PUT {{host}}/api/v1/operating-rooms/99
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "orName": "OR-99A",
+  "orStatus": "Available",
+  "floor": 2,
+  "deptId": {{deptId}}
+}
+
+### 7. Update operating room status (Admin only; expected 200)
+PATCH {{host}}/api/v1/operating-rooms/99/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "orStatus": "Maintenance"
+}
+
+### 8. Delete operating room (Admin only; expected 200)
+DELETE {{host}}/api/v1/operating-rooms/99
+Authorization: Bearer {{adminToken}}
+
+### ============================================================================
+### Diagnostic Tests (/api/v1/diagnostic-tests)
+### ============================================================================
+
+### 9. List diagnostic tests paged (Admin, Doctor, Staff; expected 200)
+GET {{host}}/api/v1/diagnostic-tests?page=1&pageSize=20
+Authorization: Bearer {{staffToken}}
+
+### 10. Create diagnostic test (Admin only; expected 201)
+POST {{host}}/api/v1/diagnostic-tests
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "testId": "TST-TEST-99",
+  "testName": "Complete Blood Count (Test)",
+  "category": "Hematology",
+  "sampleType": "Blood",
+  "normalRange": "4.5-11.0 x10^9/L",
+  "price": 180.00
+}
+
+### 11. Get diagnostic test by ID (expected 200)
+GET {{host}}/api/v1/diagnostic-tests/TST-TEST-99
+Authorization: Bearer {{staffToken}}
+
+### 12. Update diagnostic test (Admin only; expected 200)
+PUT {{host}}/api/v1/diagnostic-tests/TST-TEST-99
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "testName": "Complete Blood Count (Test)",
+  "category": "Hematology",
+  "sampleType": "Whole Blood",
+  "normalRange": "4.5-11.0 x10^9/L",
+  "price": 200.00
+}
+
+### 13. Delete diagnostic test (Admin only; expected 200)
+DELETE {{host}}/api/v1/diagnostic-tests/TST-TEST-99
+Authorization: Bearer {{adminToken}}
+
+### 14. Unauthenticated request (expected 401)
+GET {{host}}/api/v1/operating-rooms

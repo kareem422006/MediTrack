@@ -27,6 +27,8 @@ public partial class Person
 
     public string LastName { get; set; } = null!;
 
+    public string? ProfilePic { get; set; }
+
     public virtual Employee? Employee { get; set; }
 
     public virtual Patient? Patient { get; set; }

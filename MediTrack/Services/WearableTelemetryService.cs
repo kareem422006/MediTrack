@@ -375,12 +375,11 @@ public class WearableTelemetryService(AppDbContext db)
                     await db.Database.CloseConnectionAsync();
             }
         }
-        catch (SqlException ex) when (ex.Number is 50010 or 50011 or 50012 or 50013)
+        catch (SqlException ex) when (ex.Number is >= 50010 and <= 50016)
         {
             var err = ex.Number switch
             {
                 50010 or 50011 => ServiceError.NotFound,
-                50012 => ServiceError.ValidationFailed,
                 50013 => ServiceError.Conflict,
                 _ => ServiceError.ValidationFailed
             };

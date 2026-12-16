@@ -81,6 +81,7 @@ public record InitiateEmergencyAdmissionRequest
     [Required, StringLength(500)]
     public string Reason { get; init; } = "";
 
+    [Range(1, int.MaxValue)]
     public int? RoomBedNo { get; init; }
 
     [StringLength(50)]

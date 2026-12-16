@@ -32,10 +32,12 @@ BEGIN
 
     DECLARE @CurrentStatus VARCHAR(50);
     DECLARE @OwnerPatientId VARCHAR(20);
+    DECLARE @IssueDate DATETIME;
 
     SELECT
         @CurrentStatus = Invoice_status,
-        @OwnerPatientId = Patient_National_ID
+        @OwnerPatientId = Patient_National_ID,
+        @IssueDate = Issue_date
     FROM dbo.Invoice WITH (UPDLOCK, HOLDLOCK)
     WHERE Invoice_id = @InvoiceId;
 
@@ -61,6 +63,12 @@ BEGIN
     BEGIN
         ROLLBACK TRANSACTION;
         THROW 50006, 'Cannot record payment for a cancelled invoice.', 1;
+    END
+
+    IF @EffectivePaymentDate < @IssueDate
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 50007, 'Payment date cannot be earlier than invoice issue date.', 1;
     END
 
     UPDATE dbo.Invoice
@@ -105,6 +113,17 @@ BEGIN
     SET XACT_ABORT ON;
 
     DECLARE @EffectiveReadingTime DATETIME = COALESCE(@ReadingTime, GETUTCDATE());
+    DECLARE @TrimmedEcg VARCHAR(50) = NULLIF(LTRIM(RTRIM(@EcgRhythm)), '');
+
+    IF @HeartRateBpm IS NULL AND @SpO2Percentage IS NULL AND @TrimmedEcg IS NULL
+        THROW 50014, 'At least one telemetry metric (heart rate, SpO2, or ECG rhythm) is required.', 1;
+
+    IF @HeartRateBpm IS NOT NULL AND (@HeartRateBpm < 20 OR @HeartRateBpm > 300)
+        THROW 50015, 'Heart rate must be between 20 and 300 bpm.', 1;
+
+    IF @SpO2Percentage IS NOT NULL AND (@SpO2Percentage < 0 OR @SpO2Percentage > 100)
+        THROW 50016, 'SpO2 percentage must be between 0 and 100.', 1;
+
     DECLARE @FallbackStaffId VARCHAR(20);
     DECLARE @PatientNationalId VARCHAR(20);
 
@@ -225,11 +244,12 @@ BEGIN
     BEGIN
         SET @AlertRaised = 1;
         SET @AlertId = 'ALT-' + LEFT(REPLACE(CONVERT(VARCHAR(36), NEWID()), '-', ''), 20);
+        DECLARE @TriggeredAt DATETIME = CASE WHEN @EffectiveReadingTime > GETUTCDATE() THEN @EffectiveReadingTime ELSE GETUTCDATE() END;
 
         INSERT INTO dbo.Clinical_alert
             (Alert_id, Alert_status, Severity_level, Alert_type, Triggered_at, Patient_National_ID, Tele_Reading_time, Tele_Device_id, Reviewed_by, Ack_time)
         VALUES
-            (@AlertId, 'Open', @SeverityLevel, @AlertType, GETUTCDATE(), @PatientNationalId, @EffectiveReadingTime, @DeviceId, NULL, NULL);
+            (@AlertId, 'Open', @SeverityLevel, @AlertType, @TriggeredAt, @PatientNationalId, @EffectiveReadingTime, @DeviceId, NULL, NULL);
     END
 
     IF @SeverityLevel = 'Critical'
@@ -332,8 +352,8 @@ BEGIN
     SELECT
         LEFT('Inpatient Admission ' + ad.Admission_id + ' (' + ad.Reason + ')', 200),
         CASE
-            WHEN DATEDIFF(DAY, CAST(ad.Admission_date AS DATE), COALESCE(ad.Discharge_date, CAST(GETUTCDATE() AS DATE))) < 1 THEN 1
-            ELSE DATEDIFF(DAY, CAST(ad.Admission_date AS DATE), COALESCE(ad.Discharge_date, CAST(GETUTCDATE() AS DATE)))
+            WHEN DATEDIFF(DAY, CAST(ad.Admission_date AS DATE), CAST(COALESCE(ad.Discharge_date, GETUTCDATE()) AS DATE)) < 1 THEN 1
+            ELSE DATEDIFF(DAY, CAST(ad.Admission_date AS DATE), CAST(COALESCE(ad.Discharge_date, GETUTCDATE()) AS DATE))
         END,
         @AdmissionDailyRate
     FROM dbo.Admission ad
@@ -345,14 +365,14 @@ BEGIN
     -- 4. Completed Surgeries
     INSERT INTO @Items (Description, Quantity, UnitPrice)
     SELECT
-        LEFT('Surgery #' + CAST(s.Surgery_ID AS VARCHAR(20)) + ': ' + s.Procedure_name + ' (' + CONVERT(VARCHAR(10), s.Surgery_date, 23) + ')', 200),
+        LEFT('Surgery #' + CAST(s.Surgery_ID AS VARCHAR(20)) + ': ' + s.Procedure_name + ' (' + CONVERT(VARCHAR(10), s.Start_datetime, 23) + ')', 200),
         1,
         @SurgeryBaseFee
     FROM dbo.Surgery s
     WHERE s.Patient_National_ID = @PatientNationalId
       AND s.Surgery_status = 'Completed'
-      AND (@FromDateOnly IS NULL OR s.Surgery_date >= @FromDateOnly)
-      AND (@ToDateOnly IS NULL OR s.Surgery_date <= @ToDateOnly);
+      AND (@FromDate IS NULL OR s.Start_datetime >= @FromDate)
+      AND (@ToDate IS NULL OR s.Start_datetime <= @ToDate);
 
     IF NOT EXISTS (SELECT 1 FROM @Items)
         THROW 50022, 'No completed billable appointments, diagnostic tests, admissions, or surgeries found for this patient.', 1;
@@ -360,8 +380,8 @@ BEGIN
     -- Check active insurance policy
     DECLARE @CompanyId VARCHAR(50) = NULL;
     DECLARE @ExpiryDate DATE = NULL;
-    DECLARE @DiscountPct FLOAT = 0;
-    DECLARE @CoverageLimit FLOAT = 0;
+    DECLARE @DiscountPct DECIMAL(5, 2) = 0;
+    DECLARE @CoverageLimit DECIMAL(12, 2) = 0;
 
     SELECT
         @CompanyId = p.Company_id,
@@ -401,7 +421,7 @@ BEGIN
     INSERT INTO dbo.Invoice
         (Invoice_id, Invoice_status, Payment_method, Payment_date, Issue_date, Patient_National_ID, Created_by, Company_id)
     VALUES
-        (@InvoiceId, 'Unpaid', 'Pending', '1900-01-01T00:00:00', @IssueDate, @PatientNationalId, @CreatedBy, @CompanyId);
+        (@InvoiceId, 'Unpaid', NULL, NULL, @IssueDate, @PatientNationalId, @CreatedBy, @CompanyId);
 
     INSERT INTO dbo.Invoice_Line_Item
         (Invoice_id, Line_no, Description, Quantity, Unit_price)

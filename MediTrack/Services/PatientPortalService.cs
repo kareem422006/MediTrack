@@ -168,7 +168,7 @@ public class PatientPortalService(AppDbContext db, PasswordService passwords)
         var dtos = admissions.Select(a =>
         {
             var start = DateOnly.FromDateTime(a.AdmissionDate);
-            var end = a.DischargeDate ?? today;
+            var end = a.DischargeDate.HasValue ? DateOnly.FromDateTime(a.DischargeDate.Value) : today;
             var stayDays = Math.Max(1, end.DayNumber - start.DayNumber);
             var docPerson = a.AdmittingDoctorNavigation.National.National;
 
@@ -198,8 +198,7 @@ public class PatientPortalService(AppDbContext db, PasswordService passwords)
             .Include(s => s.Or).ThenInclude(or => or.Dept)
             .Include(s => s.DoctorNational).ThenInclude(d => d.National).ThenInclude(e => e.National)
             .Where(s => s.PatientNationalId == patientNationalId)
-            .OrderByDescending(s => s.SurgeryDate)
-            .ThenByDescending(s => s.StartTime)
+            .OrderByDescending(s => s.StartDatetime)
             .ToListAsync(ct);
 
         var dtos = surgeries.Select(s =>
@@ -208,9 +207,8 @@ public class PatientPortalService(AppDbContext db, PasswordService passwords)
             return new PatientSurgeryDto(
                 s.SurgeryId,
                 s.ProcedureName,
-                s.SurgeryDate,
-                s.StartTime,
-                s.EndTime,
+                s.StartDatetime,
+                s.EndDatetime,
                 s.OrId,
                 s.Or.OrName,
                 s.Or.Floor,

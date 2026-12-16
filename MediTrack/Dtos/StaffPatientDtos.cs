@@ -139,15 +139,15 @@ public record PatientDetailDto(
     string? CompanyName,
     string? PolicyNo,
     DateOnly? ExpiryDate,
-    double? DiscountPercentage,
-    double? CoverageLimit);
+    decimal? DiscountPercentage,
+    decimal? CoverageLimit);
 
 public record InsuranceCompanyDto(
     string CompanyId,
     string CompanyName,
     string PolicyType,
-    double DiscountPercentage,
-    double CoverageLimit,
+    decimal DiscountPercentage,
+    decimal CoverageLimit,
     string PhoneNo,
     string Email,
     string Address);

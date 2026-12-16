@@ -9,9 +9,6 @@ namespace MediTrack.Services;
 
 public class BillingService(AppDbContext db)
 {
-    private static readonly DateTime UnpaidDateSentinel = new(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private const string UnpaidMethodSentinel = "Pending";
-
     private static readonly HashSet<string> AllowedManualStatuses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Unpaid", "Pending", "Overdue", "Adjusted", "Cancelled"
@@ -68,7 +65,7 @@ public class BillingService(AppDbContext db)
             foreach (var t in tests)
             {
                 var desc = Truncate($"Diagnostic Test: {t.Test.TestName} (Order {t.OrderNo})", 200);
-                items.Add((desc, 1, (decimal)t.Test.Price));
+                items.Add((desc, 1, t.Test.Price));
             }
         }
 
@@ -84,7 +81,7 @@ public class BillingService(AppDbContext db)
             foreach (var ad in admissions)
             {
                 var start = DateOnly.FromDateTime(ad.AdmissionDate);
-                var end = ad.DischargeDate ?? today;
+                var end = ad.DischargeDate.HasValue ? DateOnly.FromDateTime(ad.DischargeDate.Value) : today;
                 var days = Math.Max(1, end.DayNumber - start.DayNumber);
                 var desc = Truncate($"Inpatient Admission {ad.AdmissionId} ({ad.Reason})", 200);
                 items.Add((desc, days, req.AdmissionDailyRate));
@@ -100,7 +97,7 @@ public class BillingService(AppDbContext db)
 
             foreach (var s in surgeries)
             {
-                var desc = Truncate($"Surgery #{s.SurgeryId}: {s.ProcedureName} ({s.SurgeryDate:yyyy-MM-dd})", 200);
+                var desc = Truncate($"Surgery #{s.SurgeryId}: {s.ProcedureName} ({s.StartDatetime:yyyy-MM-dd})", 200);
                 items.Add((desc, 1, req.SurgeryBaseFee));
             }
         }
@@ -119,8 +116,8 @@ public class BillingService(AppDbContext db)
         {
             InvoiceId = invoiceId,
             InvoiceStatus = "Unpaid",
-            PaymentMethod = UnpaidMethodSentinel,
-            PaymentDate = UnpaidDateSentinel,
+            PaymentMethod = null,
+            PaymentDate = null,
             IssueDate = now,
             PatientNationalId = patientId,
             CreatedBy = staffNationalId,
@@ -396,7 +393,7 @@ public class BillingService(AppDbContext db)
                     await db.Database.CloseConnectionAsync();
             }
         }
-        catch (SqlException ex) when (ex.Number is >= 50001 and <= 50006)
+        catch (SqlException ex) when (ex.Number is >= 50001 and <= 50007)
         {
             var err = ex.Number switch
             {
@@ -515,13 +512,12 @@ public class BillingService(AppDbContext db)
 
         if (inv.Company is not null)
         {
-            var rawDiscount = Math.Round(subtotal * (decimal)(inv.Company.DiscountPercentage / 100.0), 2, MidpointRounding.AwayFromZero);
-            var cap = (decimal)inv.Company.CoverageLimit;
+            var rawDiscount = Math.Round(subtotal * (inv.Company.DiscountPercentage / 100m), 2, MidpointRounding.AwayFromZero);
+            var cap = inv.Company.CoverageLimit;
             discountAmount = Math.Clamp(Math.Min(rawDiscount, cap), 0m, subtotal);
         }
 
         var totalAmount = subtotal - discountAmount;
-        var isPaid = inv.InvoiceStatus.Equals("Paid", StringComparison.OrdinalIgnoreCase);
 
         var p = inv.PatientNational.National;
         var patientName = $"{p.FirstName} {p.MiddleName} {p.LastName}".Trim();
@@ -540,8 +536,8 @@ public class BillingService(AppDbContext db)
             subtotal,
             discountAmount,
             totalAmount,
-            isPaid || !inv.PaymentMethod.Equals(UnpaidMethodSentinel, StringComparison.OrdinalIgnoreCase) ? inv.PaymentMethod : null,
-            isPaid || inv.PaymentDate > UnpaidDateSentinel.AddDays(1) ? inv.PaymentDate : null,
+            inv.PaymentMethod,
+            inv.PaymentDate,
             lineItems);
     }
 

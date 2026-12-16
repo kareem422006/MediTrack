@@ -7,10 +7,10 @@ public record RegisterWearableDeviceRequest
     [Required, StringLength(30)]
     public string SerialCode { get; init; } = "";
 
-    [Required, StringLength(20)]
+    [Required, StringLength(50)]
     public string DeviceModel { get; init; } = "";
 
-    [Required, StringLength(10)]
+    [Required, StringLength(30)]
     public string FirmwareVer { get; init; } = "";
 
     [Range(0, 100)]
@@ -22,10 +22,10 @@ public record RegisterWearableDeviceRequest
 
 public record UpdateWearableDeviceRequest
 {
-    [StringLength(20)]
+    [StringLength(50)]
     public string? DeviceModel { get; init; }
 
-    [StringLength(10)]
+    [StringLength(30)]
     public string? FirmwareVer { get; init; }
 
     [Range(0, 100)]
@@ -91,14 +91,14 @@ public record StaffTelemetryStreamDto(
     double AnomalyScore,
     string? SeverityLevel);
 
-public record IngestTelemetryRequest
+public record IngestTelemetryRequest : IValidatableObject
 {
     [Required]
     public long DeviceId { get; init; }
 
     public DateTime? ReadingTime { get; init; }
 
-    [Range(0, 300)]
+    [Range(20, 300)]
     public int? HeartRateBpm { get; init; }
 
     [Range(0, 100)]
@@ -118,6 +118,16 @@ public record IngestTelemetryRequest
 
     [StringLength(10)]
     public string? VehiclePlate { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (HeartRateBpm is null && SpO2Percentage is null && string.IsNullOrWhiteSpace(EcgRhythm))
+        {
+            yield return new ValidationResult(
+                "At least one telemetry metric (HeartRateBpm, SpO2Percentage, or EcgRhythm) must be provided.",
+                [nameof(HeartRateBpm)]);
+        }
+    }
 }
 
 public record ProcessTelemetryResponseDto(

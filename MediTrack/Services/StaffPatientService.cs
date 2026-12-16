@@ -26,8 +26,14 @@ public class StaffPatientService(AppDbContext db, PasswordService passwords)
             return ServiceResult<PatientDetailDto>.Fail(ServiceError.AlreadyExists, "A person with this National ID, email, or username already exists.");
 
         var companyId = TrimOrNull(req.Patient?.CompanyId);
-        if (companyId is not null && !await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == companyId, ct))
-            return ServiceResult<PatientDetailDto>.Fail(ServiceError.ValidationFailed, "Insurance company not found.");
+        var policyNo = TrimOrNull(req.Patient?.PolicyNo);
+        if (companyId is not null)
+        {
+            if (policyNo is null)
+                return ServiceResult<PatientDetailDto>.Fail(ServiceError.ValidationFailed, "Policy number is required when enrolling in an insurance company.");
+            if (!await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == companyId, ct))
+                return ServiceResult<PatientDetailDto>.Fail(ServiceError.ValidationFailed, "Insurance company not found.");
+        }
 
         db.People.Add(new Person
         {
@@ -71,8 +77,8 @@ public class StaffPatientService(AppDbContext db, PasswordService passwords)
             EmergencyContactPhone = TrimOrNull(req.Patient?.EmergencyContactPhone),
             EmergencyRelationship = TrimOrNull(req.Patient?.EmergencyRelationship),
             CompanyId = companyId,
-            PolicyNo = TrimOrNull(req.Patient?.PolicyNo),
-            ExpiryDate = req.Patient?.ExpiryDate,
+            PolicyNo = companyId is not null ? policyNo : null,
+            ExpiryDate = companyId is not null ? req.Patient?.ExpiryDate : null,
             RegisteredBy = staffNationalId,
             RegistrationDate = req.RegistrationDate ?? DateOnly.FromDateTime(DateTime.UtcNow)
         });
@@ -111,8 +117,14 @@ public class StaffPatientService(AppDbContext db, PasswordService passwords)
             return ServiceResult<PatientDetailDto>.Fail(ServiceError.AlreadyExists, "This employee already has a patient profile.");
 
         var companyId = TrimOrNull(req.Patient?.CompanyId);
-        if (companyId is not null && !await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == companyId, ct))
-            return ServiceResult<PatientDetailDto>.Fail(ServiceError.ValidationFailed, "Insurance company not found.");
+        var policyNo = TrimOrNull(req.Patient?.PolicyNo);
+        if (companyId is not null)
+        {
+            if (policyNo is null)
+                return ServiceResult<PatientDetailDto>.Fail(ServiceError.ValidationFailed, "Policy number is required when enrolling in an insurance company.");
+            if (!await db.InsuranceCompanies.AnyAsync(c => c.CompanyId == companyId, ct))
+                return ServiceResult<PatientDetailDto>.Fail(ServiceError.ValidationFailed, "Insurance company not found.");
+        }
 
         db.Patients.Add(new Patient
         {
@@ -122,8 +134,8 @@ public class StaffPatientService(AppDbContext db, PasswordService passwords)
             EmergencyContactPhone = TrimOrNull(req.Patient?.EmergencyContactPhone),
             EmergencyRelationship = TrimOrNull(req.Patient?.EmergencyRelationship),
             CompanyId = companyId,
-            PolicyNo = TrimOrNull(req.Patient?.PolicyNo),
-            ExpiryDate = req.Patient?.ExpiryDate,
+            PolicyNo = companyId is not null ? policyNo : null,
+            ExpiryDate = companyId is not null ? req.Patient?.ExpiryDate : null,
             RegisteredBy = staffNationalId,
             RegistrationDate = req.RegistrationDate ?? DateOnly.FromDateTime(DateTime.UtcNow)
         });

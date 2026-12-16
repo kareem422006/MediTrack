@@ -208,7 +208,7 @@ Authorization: Bearer {{staffToken}}
 Content-Type: application/json
 
 {
-  "nationalId": "{{doctorNationalId}}",
+  "employeeNationalId": "{{doctorNationalId}}",
   "bloodType": "O+"
 }
 

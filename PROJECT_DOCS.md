@@ -342,7 +342,7 @@ STATUS: DOCUMENTED
 
 | Component | New location | What it does | Used by |
 |---|---|---|---|
-| `ApiControllerBase` | `Common/Api/ApiControllerBase.cs` | Extracts `CurrentNationalId`/`RequestDevice` and maps `ServiceResult` to HTTP 200/201/400/401/403/404/409 | All feature controllers (except `AuthController` which maps `AuthResult` + refresh cookies) |
+| `ApiControllerBase` | `Common/Api/ApiControllerBase.cs` | Extracts `CurrentNationalId`/`RequestDevice` and maps `ServiceResult` to HTTP 200/201/400/401/403/404/409 (returns `{ data, message }` when `Message != null`, else raw `Data`) | All feature controllers (except `AuthController` which maps `AuthResult` + refresh cookies) |
 | `ServiceResult<T>` | `Common/Results/ServiceResult.cs` | Unified `ServiceError` enum and `ServiceResult` / `ServiceResult<T>` result records | All feature services |
 | `DomainHelpers` | `Common/Helpers/DomainHelpers.cs` | Normalization (`NormalizeEmail`, `NormalizeUsername`, `TrimOrNull`), `BuildFullName`, date/age/duration/paging helpers, `GenerateId`, `IsAccountDeactivated` | All feature services |
 | `ClinicalQueryHelpers` | `Common/Helpers/ClinicalQueryHelpers.cs` | Shared EF queries (`GetPatientVitalSignsHistoryAsync`, `SearchPatientsAsync`, `GetAdmissionsAsync`, `QueryTestOrdersAsync`, `BookAppointmentCoreAsync`) | `PatientService`, `DoctorService`, `StaffService` |
@@ -386,7 +386,7 @@ STATUS: DOCUMENTED
 
 #### Service Logic & Security Details
 - **Passwords:** PBKDF2 via ASP.NET Core `PasswordHasher<object>`. `[src: Features/Auth/AuthSecurityServices.cs#PasswordService]`
-- **OTP:** 6-digit CSPRNG (`RandomNumberGenerator`), stored as HMAC-SHA256 of `"{nationalId}|{purpose}|{code}"` keyed by `Jwt:Key` in `Person_Auth.Code_hash`, expires in **5 minutes**. `[src: Features/Auth/AuthService.cs#SetCode, Features/Auth/AuthSecurityServices.cs#OtpService]`
+- **OTP:** 6-digit CSPRNG (`RandomNumberGenerator`), stored as HMAC-SHA256 of `"{nationalId}|{purpose}|{code}"` keyed by `Jwt:Key` in `Person_Auth.Code_hash`, expires in **10 minutes**. `[src: Features/Auth/AuthService.cs#SetCode, Features/Auth/AuthSecurityServices.cs#OtpService]`
 - **Tokens:** Access token claims `sub` (NationalId) and `role` (array). Refresh token claims `sub` and `login_as` (`Patient` or `Employee`), audience `{Jwt:Audience}.refresh`, stored in HttpOnly Secure cookie `refreshToken` on path `/api/v1/auth`. `[src: Features/Auth/AuthSecurityServices.cs#JwtTokenService, Features/Auth/AuthController.cs]`
 - **Roles in token:** If `loginAs == Patient` → `["Patient"]`. If `loginAs == Employee` → `"Employee"` + `"Admin"` (if `Admin` row) + `"Doctor"` (if `Doctor` row) + `"Staff"` and `Staff.JobRole` (if `Staff` row). `[src: Features/Auth/AuthService.cs#IssueTokensAsync]`
 - **`AccountGuardService`:** Verifies caller exists in target role table (`Admins`, `Staff`, `Employees`, `Doctors`) AND has an active, email-confirmed `Person_Auth` (`EmailConfirmed == true && PasswordHash != null`). `EnsureDepartmentHeadAsync` also verifies `Department.HeadNationalId == callerNationalId`. `[src: Features/Auth/AccountGuardService.cs]`
@@ -526,6 +526,7 @@ STATUS: DOCUMENTED
 #### Business Rules
 - Doctors can only edit/cancel medical records, test orders, prescriptions, appointments, and surgeries that they own (`DoctorNationalId == caller`). `[src: Features/Doctors/DoctorService.cs]`
 - `BookSurgeryAsync` and `RescheduleSurgeryAsync` use `Serializable` transactions and `ValidateSurgerySlotAsync` to enforce OR availability (`OrStatus == "Available"`), no OR overlap, no doctor overlap, and no patient overlap. `[src: Features/Doctors/DoctorService.cs#ValidateSurgerySlotAsync]`
+- `UpdateAppointmentStatusRequest` and `UpdateSurgeryStatusRequest` both expect property `Status` (`status` in JSON); `DischargeAdmissionRequest` expects `DateOnly? DischargeDate` (`YYYY-MM-DD`). `[src: Features/Doctors/DoctorDtos.cs]`
 
 ---
 
@@ -561,7 +562,7 @@ STATUS: DOCUMENTED
 | `PatientPortalController` | GET | `/api/v1/patient/invoices/{invoiceId}` | Patient | — | `InvoiceDto` |
 | `PatientPortalController` | POST | `/api/v1/patient/invoices/{invoiceId}/pay` | Patient | `RecordPaymentRequest` | `InvoiceDto` |
 | `StaffPatientsController` | POST | `/api/v1/staff/patients` | Staff | `StaffRegisterPatientRequest` | `PatientDetailDto` (201) |
-| `StaffPatientsController` | POST | `/api/v1/staff/patients/link-employee` | Staff | `LinkEmployeeAsPatientRequest` | `PatientDetailDto` (201) |
+| `StaffPatientsController` | POST | `/api/v1/staff/patients/link-employee` | Staff | `LinkEmployeeAsPatientRequest` (`EmployeeNationalId`, optional `BloodType`/emergency/insurance) | `PatientDetailDto` (201) |
 | `StaffPatientsController` | GET | `/api/v1/staff/patients/insurance-companies` | Staff | — | `IReadOnlyList<StaffInsuranceCompanyDto>` |
 | `StaffPatientsController` | GET/PUT | `/api/v1/staff/patients/{nationalId}` | Staff | `StaffUpdatePatientRequest` | `PatientDetailDto` |
 | `StaffPatientsController` | PUT | `/api/v1/staff/patients/{nationalId}/insurance` | Staff | `UpdatePatientInsuranceRequest` | `PatientDetailDto` |
@@ -693,7 +694,7 @@ STATUS: DOCUMENTED
 **Who can use it:** `Staff` for `/api/v1/staff/wearables/*`; `Staff,Doctor,Admin` for `/api/v1/telemetry/process`. `[src: Features/Wearables/WearablesControllers.cs]`
 
 #### Endpoints
-- `POST /api/v1/staff/wearables` (`RegisterWearableDeviceRequest` → `WearableDeviceDto` 201)
+- `POST /api/v1/staff/wearables` (`RegisterWearableDeviceRequest` → `WearableDeviceDto` 201; `DeviceId` is auto-generated via `MAX(Device_ID) + 1`) `[src: Features/Wearables/WearableTelemetryService.cs#RegisterDeviceAsync]`
 - `PUT /api/v1/staff/wearables/{deviceId:long}` (`UpdateWearableDeviceRequest` → `WearableDeviceDto`)
 - `POST /api/v1/staff/wearables/{deviceId:long}/assign` (`AssignWearableDeviceRequest` → `{ message }`)
 - `POST /api/v1/staff/wearables/{deviceId:long}/return` (`ReturnWearableDeviceRequest` → `{ message }`)
@@ -753,7 +754,7 @@ STATUS: DOCUMENTED
 **Who can use it:** `Admin` only (`[Authorize(Roles = MediTrackConstants.Roles.Admin)]`). `[src: Features/Statistics/AdminStatisticsController.cs]`
 
 #### Common Rules & Query Behavior
-- **Read-only SQL aggregation:** Uses `AsNoTracking()`, `GroupBy`/`Select`, and `EF.Functions.DateDiff*`; returns `null` for min/max/avg on empty sets and `null` for rates when denominator is 0 (0–100 rounded to 2 decimals). `[src: Features/Statistics/ManagerialStatisticsService.cs]`
+- **Read-only SQL aggregation:** Uses `AsNoTracking()`, `GroupBy`/`Select` (via `GroupCountsAsync` anonymous projections before mapping to `NamedCountItem`), and `EF.Functions.DateDiff*`; returns `null` for min/max/avg on empty sets and `null` for rates when denominator is 0 (0–100 rounded to 2 decimals). `[src: Features/Statistics/ManagerialStatisticsService.cs]`
 - **Cancelled spelling rule:** Counts both `Cancelled` and `Canceled` for appointments and surgeries. `[src: Features/Statistics/ManagerialStatisticsService.cs, DetailedStatisticsService.cs]`
 - **Account state expressions:** Active = `EmailConfirmed`; Pending confirmation = `PasswordHash != null && !EmailConfirmed`; Deactivated = `PasswordHash == null && !EmailConfirmed`. `[src: Features/Statistics/ManagerialStatisticsService.cs, DetailedStatisticsService.cs]`
 - **Gross billing rule:** `Invoice` has no stored total/discount columns, so all billing metrics compute `Gross = SUM(Quantity * UnitPrice)` over `Invoice_Line_Item` before insurance discount; `GrossCollected` sums `Paid` invoices, and `GrossOutstanding` sums statuses other than `Paid` and `Cancelled` (see Open Questions in `REFACTOR_LOG.md` regarding `Settled`). `[src: Features/Statistics/ManagerialStatisticsService.cs#GetBillingAsync, db: Invoice, Invoice_Line_Item]`
@@ -1089,7 +1090,10 @@ STATUS: DOCUMENTED
 
 ## 13. Reporting facility (instructor requirement)
 
-Coverage: **10 managerial** (`>= 8` required), **5 detailed** (`>= 3` required), all computed live from SQL Server via EF Core (`AsNoTracking`) and returned as JSON for direct GUI rendering. `[src: Features/Statistics/AdminStatisticsController.cs]`
+- **Access:** Admin-only (`[Authorize(Roles = "Admin")]` on `AdminStatisticsController`). `[src: Features/Statistics/AdminStatisticsController.cs]`
+- **Live GUI data (not exported files):** Every report executes live `AsNoTracking()` SQL queries and returns JSON; `GET /api/v1/admin/statistics/catalog` returns `SuggestedWidget` (`cards`, `bar`, `pie`, `table`, `line`) so the frontend can build its menu and render tables/charts directly. `[src: Features/Statistics/AdminStatisticsController.cs#GetCatalog]`
+- **Managerial level (`10` provided, `>= 8` required):** `M1`–`M10` return numeric statistics (`min`, `max`, `avg`, `sum`, `count`, `%` rates) across the whole application. `[src: Features/Statistics/ManagerialStatisticsService.cs]`
+- **Detailed level (`5` provided, `>= 3` required):** `D1`–`D5` (+ `D1` drill-down) return tabular data (`PagedResponse<TRow>` + full-filter `Totals`) with `groupBy`, whitelisted `sortBy`/`sortDir`, paging, and domain filters. `[src: Features/Statistics/DetailedStatisticsService.cs]`
 
 | ID | Name | Type | Route | Tables | Metrics or columns | Suggested GUI widget |
 |---|---|---|---|---|---|---|
@@ -1115,7 +1119,7 @@ STATUS: DOCUMENTED
 
 ## 14. HTTP test suite (`MediTrack/Http/`)
 
-Every feature group has a dedicated `.http` file in `MediTrack/Http/` (written, not executed against the live DB). `[src: MediTrack/Http/]`
+Every feature group has a dedicated `.http` file in `MediTrack/Http/`. All **17 / 17** suites were executed and verified passing against `https://localhost:7190` (results tracked in `testResults.md`; test accounts in `TestAccounts.md`). `[src: MediTrack/Http/, testResults.md, TestAccounts.md]`
 
 | File | Feature group covered | Section |
 |---|---|---|

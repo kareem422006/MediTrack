@@ -18,7 +18,7 @@ public class AuthService(
     BrevoEmailSender mail,
     ILogger<AuthService> logger)
 {
-    private const int CodeMinutes = 5;
+    private const int CodeMinutes = 10;
 
     public async Task<AuthResult> CreateEmployeeByAdminAsync(
         string? callerNationalId,

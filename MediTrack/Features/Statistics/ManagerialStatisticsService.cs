@@ -126,30 +126,30 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
                 StaffReg = g.Count(p => p.RegisteredBy != null),
                 Insured = g.Count(p => p.CompanyId != null),
                 Uninsured = g.Count(p => p.CompanyId == null),
-                Expired = g.Count(p => p.CompanyId != null && p.ExpiryDate != null && p.ExpiryDate < today),
-                WithAllergies = g.Count(p => p.PatientAllergies.Any()),
-                WithWearable = g.Count(p => p.DeviceAssignments.Any(da => da.ReturnedDate == null)),
-                MinAge = g.Min(p =>
-                    EF.Functions.DateDiffYear(p.National.BirthDate, today) -
-                    (p.National.BirthDate.Month > today.Month ||
-                     (p.National.BirthDate.Month == today.Month && p.National.BirthDate.Day > today.Day) ? 1 : 0)),
-                MaxAge = g.Max(p =>
-                    EF.Functions.DateDiffYear(p.National.BirthDate, today) -
-                    (p.National.BirthDate.Month > today.Month ||
-                     (p.National.BirthDate.Month == today.Month && p.National.BirthDate.Day > today.Day) ? 1 : 0)),
-                AvgAge = g.Average(p => (double)(
-                    EF.Functions.DateDiffYear(p.National.BirthDate, today) -
-                    (p.National.BirthDate.Month > today.Month ||
-                     (p.National.BirthDate.Month == today.Month && p.National.BirthDate.Day > today.Day) ? 1 : 0)))
+                Expired = g.Count(p => p.CompanyId != null && p.ExpiryDate != null && p.ExpiryDate < today)
             })
             .FirstOrDefaultAsync(ct);
 
-        var byGender = await db.Patients
+        var withAllergies = await db.Patients
             .AsNoTracking()
-            .GroupBy(p => p.National.Gender)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
+            .CountAsync(p => p.PatientAllergies.Any(), ct);
+
+        var withWearable = await db.DeviceAssignments
+            .AsNoTracking()
+            .Where(da => da.ReturnedDate == null)
+            .Select(da => da.NationalId)
+            .Distinct()
+            .CountAsync(ct);
+
+        // Project only BirthDate to compute exact ages in memory without nested SQL subqueries.
+        var birthDates = await db.Patients
+            .AsNoTracking()
+            .Select(p => p.National.BirthDate)
             .ToListAsync(ct);
+
+        var ages = birthDates.Select(b => Common.Helpers.DomainHelpers.CalculateAge(b, today)).ToList();
+
+        var byGender = await GroupCountsAsync(db.Patients.AsNoTracking(), p => p.National.Gender, ct);
 
         return ServiceResult<PatientStatisticsResponse>.Ok(new PatientStatisticsResponse(
             "Patient Demographics & Coverage",
@@ -160,11 +160,11 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             summary?.Insured ?? 0,
             summary?.Uninsured ?? 0,
             summary?.Expired ?? 0,
-            summary?.WithAllergies ?? 0,
-            summary?.WithWearable ?? 0,
-            summary?.MinAge,
-            summary?.MaxAge,
-            summary is null ? null : Math.Round((decimal)summary.AvgAge, 2),
+            withAllergies,
+            withWearable,
+            ages.Count == 0 ? null : ages.Min(),
+            ages.Count == 0 ? null : ages.Max(),
+            ages.Count == 0 ? null : Math.Round((decimal)ages.Average(), 2),
             byGender));
     }
 
@@ -186,11 +186,7 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
         if (fromDate.HasValue) q = q.Where(a => a.AppointmentDate >= fromDate.Value);
         if (toDate.HasValue) q = q.Where(a => a.AppointmentDate <= toDate.Value);
 
-        var byStatus = await q
-            .GroupBy(a => a.ApptStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var byStatus = await GroupCountsAsync(q, a => a.ApptStatus, ct);
 
         var totals = await q
             .GroupBy(_ => 1)
@@ -201,26 +197,19 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
                 Cancelled = g.Count(a =>
                     a.ApptStatus == MediTrackConstants.AppointmentStatus.Cancelled ||
                     a.ApptStatus == MediTrackConstants.AppointmentStatus.Canceled),
-                NoShow = g.Count(a => a.ApptStatus == MediTrackConstants.AppointmentStatus.NoShow),
-                DistinctPatients = g.Select(a => a.PatientNationalId).Distinct().Count(),
-                DistinctDoctors = g.Select(a => a.DoctorNationalId).Distinct().Count()
+                NoShow = g.Count(a => a.ApptStatus == MediTrackConstants.AppointmentStatus.NoShow)
             })
             .FirstOrDefaultAsync(ct);
 
-        var perDoctor = await q
+        var distinctPatients = await q.Select(a => a.PatientNationalId).Distinct().CountAsync(ct);
+
+        // Project per-doctor appointment counts (small integer list) to avoid nested GroupBy in SQL.
+        var perDoctorCounts = await q
             .GroupBy(a => a.DoctorNationalId)
             .Select(g => g.Count())
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                Min = g.Min(),
-                Max = g.Max(),
-                Avg = g.Average(c => (double)c)
-            })
-            .FirstOrDefaultAsync(ct);
+            .ToListAsync(ct);
 
         var total = totals?.Total ?? 0;
-        var distinctPatients = totals?.DistinctPatients ?? 0;
 
         return ServiceResult<AppointmentStatisticsResponse>.Ok(new AppointmentStatisticsResponse(
             "Appointment Statistics",
@@ -233,10 +222,10 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             Pct(totals?.Cancelled ?? 0, total),
             Pct(totals?.NoShow ?? 0, total),
             distinctPatients,
-            totals?.DistinctDoctors ?? 0,
-            perDoctor?.Min,
-            perDoctor?.Max,
-            perDoctor is null ? null : Math.Round((decimal)perDoctor.Avg, 2),
+            perDoctorCounts.Count,
+            perDoctorCounts.Count == 0 ? null : perDoctorCounts.Min(),
+            perDoctorCounts.Count == 0 ? null : perDoctorCounts.Max(),
+            perDoctorCounts.Count == 0 ? null : Math.Round((decimal)perDoctorCounts.Average(), 2),
             distinctPatients == 0 ? null : Math.Round((decimal)total / distinctPatients, 2)));
     }
 
@@ -266,61 +255,44 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             q = q.Where(i => i.IssueDate < endExclusive);
         }
 
-        var byStatus = await q
-            .GroupBy(i => i.InvoiceStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
+        var byStatus = await GroupCountsAsync(q, i => i.InvoiceStatus, ct);
+
+        // Project minimal per-invoice scalar metrics from SQL so gross SUM(line items) can be aggregated cleanly.
+        var invoices = await q
+            .Select(i => new
+            {
+                i.InvoiceStatus,
+                IsInsured = i.CompanyId != null,
+                Gross = i.InvoiceLineItems.Sum(li => (decimal)li.Quantity * li.UnitPrice),
+                DaysToPay = i.PaymentDate != null
+                    ? (int?)EF.Functions.DateDiffDay(i.IssueDate, i.PaymentDate.Value)
+                    : null
+            })
             .ToListAsync(ct);
 
-        var projected = q.Select(i => new
-        {
-            i.InvoiceStatus,
-            IsInsured = i.CompanyId != null,
-            Gross = i.InvoiceLineItems.Sum(li => (decimal)li.Quantity * li.UnitPrice),
-            DaysToPay = i.PaymentDate != null
-                ? (int?)EF.Functions.DateDiffDay(i.IssueDate, i.PaymentDate.Value)
-                : null
-        });
-
-        var agg = await projected
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                Total = g.Count(),
-                GrossTotal = g.Sum(x => x.Gross),
-                MinGross = g.Min(x => x.Gross),
-                MaxGross = g.Max(x => x.Gross),
-                AvgGross = g.Average(x => x.Gross),
-                GrossCollected = g.Where(x => x.InvoiceStatus == MediTrackConstants.InvoiceStatus.Paid).Sum(x => x.Gross),
-                GrossOutstanding = g.Where(x =>
-                        x.InvoiceStatus != MediTrackConstants.InvoiceStatus.Paid &&
-                        x.InvoiceStatus != MediTrackConstants.InvoiceStatus.Cancelled &&
-                        x.InvoiceStatus != MediTrackConstants.AppointmentStatus.Canceled)
-                    .Sum(x => x.Gross),
-                InsuredCount = g.Count(x => x.IsInsured),
-                MinDays = g.Where(x => x.DaysToPay != null).Min(x => x.DaysToPay),
-                MaxDays = g.Where(x => x.DaysToPay != null).Max(x => x.DaysToPay),
-                AvgDays = g.Where(x => x.DaysToPay != null).Average(x => (double?)x.DaysToPay)
-            })
-            .FirstOrDefaultAsync(ct);
+        var paidDays = invoices.Where(x => x.DaysToPay.HasValue).Select(x => x.DaysToPay!.Value).ToList();
 
         return ServiceResult<BillingStatisticsResponse>.Ok(new BillingStatisticsResponse(
             "Billing & Collections (Gross)",
             DateTime.UtcNow,
             fromDate,
             toDate,
-            agg?.Total ?? 0,
+            invoices.Count,
             byStatus,
-            agg?.GrossTotal ?? 0m,
-            agg?.MinGross,
-            agg?.MaxGross,
-            agg is null ? null : Math.Round(agg.AvgGross, 2),
-            agg?.GrossCollected ?? 0m,
-            agg?.GrossOutstanding ?? 0m,
-            agg?.InsuredCount ?? 0,
-            agg?.MinDays,
-            agg?.MaxDays,
-            agg?.AvgDays is null ? null : Math.Round((decimal)agg.AvgDays.Value, 2)));
+            invoices.Sum(x => x.Gross),
+            invoices.Count == 0 ? null : invoices.Min(x => x.Gross),
+            invoices.Count == 0 ? null : invoices.Max(x => x.Gross),
+            invoices.Count == 0 ? null : Math.Round(invoices.Average(x => x.Gross), 2),
+            invoices.Where(x => x.InvoiceStatus == MediTrackConstants.InvoiceStatus.Paid).Sum(x => x.Gross),
+            invoices.Where(x =>
+                    x.InvoiceStatus != MediTrackConstants.InvoiceStatus.Paid &&
+                    x.InvoiceStatus != MediTrackConstants.InvoiceStatus.Cancelled &&
+                    x.InvoiceStatus != MediTrackConstants.AppointmentStatus.Canceled)
+                .Sum(x => x.Gross),
+            invoices.Count(x => x.IsInsured),
+            paidDays.Count == 0 ? null : paidDays.Min(),
+            paidDays.Count == 0 ? null : paidDays.Max(),
+            paidDays.Count == 0 ? null : Math.Round((decimal)paidDays.Average(), 2)));
     }
 
     /// <summary>M6: Inpatient admissions, active vs discharged counts, ambulance arrivals, bed occupancy, and length of stay.</summary>
@@ -413,11 +385,7 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             q = q.Where(s => s.StartDatetime < endExclusive);
         }
 
-        var byStatus = await q
-            .GroupBy(s => s.SurgeryStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var byStatus = await GroupCountsAsync(q, s => s.SurgeryStatus, ct);
 
         var agg = await q
             .GroupBy(_ => 1)
@@ -429,13 +397,13 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
                     s.SurgeryStatus == MediTrackConstants.SurgeryStatus.Canceled),
                 MinMinutes = g.Min(s => EF.Functions.DateDiffMinute(s.StartDatetime, s.EndDatetime)),
                 MaxMinutes = g.Max(s => EF.Functions.DateDiffMinute(s.StartDatetime, s.EndDatetime)),
-                AvgMinutes = g.Average(s => (double)EF.Functions.DateDiffMinute(s.StartDatetime, s.EndDatetime)),
-                DistinctDoctors = g.Select(s => s.DoctorNationalId).Distinct().Count(),
-                DistinctPatients = g.Select(s => s.PatientNationalId).Distinct().Count(),
-                DistinctOrs = g.Select(s => s.OrId).Distinct().Count()
+                AvgMinutes = g.Average(s => (double)EF.Functions.DateDiffMinute(s.StartDatetime, s.EndDatetime))
             })
             .FirstOrDefaultAsync(ct);
 
+        var distinctDoctors = await q.Select(s => s.DoctorNationalId).Distinct().CountAsync(ct);
+        var distinctPatients = await q.Select(s => s.PatientNationalId).Distinct().CountAsync(ct);
+        var distinctOrs = await q.Select(s => s.OrId).Distinct().CountAsync(ct);
         var totalOrs = await db.OperatingRooms.AsNoTracking().CountAsync(ct);
         var total = agg?.Total ?? 0;
 
@@ -450,9 +418,9 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             agg?.MinMinutes,
             agg?.MaxMinutes,
             agg is null ? null : Math.Round((decimal)agg.AvgMinutes, 2),
-            agg?.DistinctDoctors ?? 0,
-            agg?.DistinctPatients ?? 0,
-            agg?.DistinctOrs ?? 0,
+            distinctDoctors,
+            distinctPatients,
+            distinctOrs,
             totalOrs == 0 ? null : Math.Round((decimal)total / totalOrs, 2)));
     }
 
@@ -486,11 +454,7 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             testQuery = testQuery.Where(t => t.OrderDate < endExclusive);
         }
 
-        var rxByStatus = await rxQuery
-            .GroupBy(p => p.RxStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var rxByStatus = await GroupCountsAsync(rxQuery, p => p.RxStatus, ct);
 
         var rxAgg = await rxQuery
             .GroupBy(_ => 1)
@@ -504,24 +468,25 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             })
             .FirstOrDefaultAsync(ct);
 
-        var testByStatus = await testQuery
-            .GroupBy(t => t.OrderStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var testByStatus = await GroupCountsAsync(testQuery, t => t.OrderStatus, ct);
 
         var testAgg = await testQuery
             .GroupBy(_ => 1)
             .Select(g => new
             {
                 Total = g.Count(),
-                Completed = g.Count(t => t.OrderStatus == MediTrackConstants.TestOrderStatus.Completed),
-                MinTurnaround = g.Where(t => t.ResultUploadDate != null)
-                    .Min(t => (int?)EF.Functions.DateDiffHour(t.OrderDate, t.ResultUploadDate!.Value)),
-                MaxTurnaround = g.Where(t => t.ResultUploadDate != null)
-                    .Max(t => (int?)EF.Functions.DateDiffHour(t.OrderDate, t.ResultUploadDate!.Value)),
-                AvgTurnaround = g.Where(t => t.ResultUploadDate != null)
-                    .Average(t => (double?)EF.Functions.DateDiffHour(t.OrderDate, t.ResultUploadDate!.Value))
+                Completed = g.Count(t => t.OrderStatus == MediTrackConstants.TestOrderStatus.Completed)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var turnaroundAgg = await testQuery
+            .Where(t => t.ResultUploadDate != null)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                MinTurnaround = g.Min(t => EF.Functions.DateDiffHour(t.OrderDate, t.ResultUploadDate!.Value)),
+                MaxTurnaround = g.Max(t => EF.Functions.DateDiffHour(t.OrderDate, t.ResultUploadDate!.Value)),
+                AvgTurnaround = g.Average(t => (double)EF.Functions.DateDiffHour(t.OrderDate, t.ResultUploadDate!.Value))
             })
             .FirstOrDefaultAsync(ct);
 
@@ -553,10 +518,10 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             rxAgg is null ? null : Math.Round((decimal)rxAgg.AvgQty, 2),
             testTotal,
             testByStatus,
-            Pct(testAgg?.Completed ?? 0, testTotal),
-            testAgg?.MinTurnaround,
-            testAgg?.MaxTurnaround,
-            testAgg?.AvgTurnaround is null ? null : Math.Round((decimal)testAgg.AvgTurnaround.Value, 2),
+            testAgg?.Completed is null ? null : Pct(testAgg.Completed, testTotal),
+            turnaroundAgg?.MinTurnaround,
+            turnaroundAgg?.MaxTurnaround,
+            turnaroundAgg is null ? null : Math.Round((decimal)turnaroundAgg.AvgTurnaround, 2),
             catalogAgg?.Count ?? 0,
             catalogAgg?.MinPrice,
             catalogAgg?.MaxPrice,
@@ -596,84 +561,80 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             dispatchQuery = dispatchQuery.Where(d => d.DispatchTime < endExclusive);
         }
 
-        var readingAgg = await readingQuery
+        var readingsCount = await readingQuery.CountAsync(ct);
+        var hrAgg = await readingQuery
+            .Where(r => r.HeartRateBpm != null)
             .GroupBy(_ => 1)
             .Select(g => new
             {
-                Count = g.Count(),
-                MinHr = g.Where(r => r.HeartRateBpm != null).Min(r => r.HeartRateBpm),
-                MaxHr = g.Where(r => r.HeartRateBpm != null).Max(r => r.HeartRateBpm),
-                AvgHr = g.Where(r => r.HeartRateBpm != null).Average(r => (double?)r.HeartRateBpm),
-                MinSpo2 = g.Where(r => r.SpO2Percentage != null).Min(r => r.SpO2Percentage),
-                MaxSpo2 = g.Where(r => r.SpO2Percentage != null).Max(r => r.SpO2Percentage),
-                AvgSpo2 = g.Where(r => r.SpO2Percentage != null).Average(r => r.SpO2Percentage)
+                MinHr = g.Min(r => r.HeartRateBpm!.Value),
+                MaxHr = g.Max(r => r.HeartRateBpm!.Value),
+                AvgHr = g.Average(r => (double)r.HeartRateBpm!.Value)
             })
             .FirstOrDefaultAsync(ct);
 
-        var alertsBySeverity = await alertQuery
-            .GroupBy(a => a.SeverityLevel)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var spo2Agg = await readingQuery
+            .Where(r => r.SpO2Percentage != null)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                MinSpo2 = g.Min(r => r.SpO2Percentage!.Value),
+                MaxSpo2 = g.Max(r => r.SpO2Percentage!.Value),
+                AvgSpo2 = g.Average(r => r.SpO2Percentage!.Value)
+            })
+            .FirstOrDefaultAsync(ct);
 
-        var alertsByStatus = await alertQuery
-            .GroupBy(a => a.AlertStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var alertsBySeverity = await GroupCountsAsync(alertQuery, a => a.SeverityLevel, ct);
+        var alertsByStatus = await GroupCountsAsync(alertQuery, a => a.AlertStatus, ct);
 
         var alertAgg = await alertQuery
             .GroupBy(_ => 1)
             .Select(g => new
             {
                 Total = g.Count(),
-                Open = g.Count(a => a.AlertStatus == MediTrackConstants.AlertStatus.Open),
-                MinAck = g.Where(a => a.AckTime != null)
-                    .Min(a => (int?)EF.Functions.DateDiffMinute(a.TriggeredAt, a.AckTime!.Value)),
-                MaxAck = g.Where(a => a.AckTime != null)
-                    .Max(a => (int?)EF.Functions.DateDiffMinute(a.TriggeredAt, a.AckTime!.Value)),
-                AvgAck = g.Where(a => a.AckTime != null)
-                    .Average(a => (double?)EF.Functions.DateDiffMinute(a.TriggeredAt, a.AckTime!.Value))
+                Open = g.Count(a => a.AlertStatus == MediTrackConstants.AlertStatus.Open)
             })
             .FirstOrDefaultAsync(ct);
 
-        var dispatchesByStatus = await dispatchQuery
-            .GroupBy(d => d.DispatchStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
-
-        var dispatchAgg = await dispatchQuery
+        var ackAgg = await alertQuery
+            .Where(a => a.AckTime != null)
             .GroupBy(_ => 1)
             .Select(g => new
             {
-                Total = g.Count(),
-                AvgAlertToDispatch = g.Average(d => (double?)EF.Functions.DateDiffMinute(d.Alert.TriggeredAt, d.DispatchTime))
+                MinAck = g.Min(a => EF.Functions.DateDiffMinute(a.TriggeredAt, a.AckTime!.Value)),
+                MaxAck = g.Max(a => EF.Functions.DateDiffMinute(a.TriggeredAt, a.AckTime!.Value)),
+                AvgAck = g.Average(a => (double)EF.Functions.DateDiffMinute(a.TriggeredAt, a.AckTime!.Value))
             })
             .FirstOrDefaultAsync(ct);
+
+        var dispatchesByStatus = await GroupCountsAsync(dispatchQuery, d => d.DispatchStatus, ct);
+
+        var dispatchMinutes = await dispatchQuery
+            .Select(d => EF.Functions.DateDiffMinute(d.Alert.TriggeredAt, d.DispatchTime))
+            .ToListAsync(ct);
 
         return ServiceResult<EmergencyTelemetryStatisticsResponse>.Ok(new EmergencyTelemetryStatisticsResponse(
             "Emergency, Clinical Alerts & Telemetry",
             DateTime.UtcNow,
             fromDate,
             toDate,
-            readingAgg?.Count ?? 0,
-            readingAgg?.MinHr,
-            readingAgg?.MaxHr,
-            readingAgg?.AvgHr is null ? null : Math.Round((decimal)readingAgg.AvgHr.Value, 2),
-            readingAgg?.MinSpo2,
-            readingAgg?.MaxSpo2,
-            readingAgg?.AvgSpo2 is null ? null : Math.Round((decimal)readingAgg.AvgSpo2.Value, 2),
+            readingsCount,
+            hrAgg?.MinHr,
+            hrAgg?.MaxHr,
+            hrAgg is null ? null : Math.Round((decimal)hrAgg.AvgHr, 2),
+            spo2Agg?.MinSpo2,
+            spo2Agg?.MaxSpo2,
+            spo2Agg is null ? null : Math.Round((decimal)spo2Agg.AvgSpo2, 2),
             alertAgg?.Total ?? 0,
             alertsBySeverity,
             alertsByStatus,
             alertAgg?.Open ?? 0,
-            alertAgg?.MinAck,
-            alertAgg?.MaxAck,
-            alertAgg?.AvgAck is null ? null : Math.Round((decimal)alertAgg.AvgAck.Value, 2),
-            dispatchAgg?.Total ?? 0,
+            ackAgg?.MinAck,
+            ackAgg?.MaxAck,
+            ackAgg is null ? null : Math.Round((decimal)ackAgg.AvgAck, 2),
+            dispatchMinutes.Count,
             dispatchesByStatus,
-            dispatchAgg?.AvgAlertToDispatch is null ? null : Math.Round((decimal)dispatchAgg.AvgAlertToDispatch.Value, 2)));
+            dispatchMinutes.Count == 0 ? null : Math.Round((decimal)dispatchMinutes.Average(), 2)));
     }
 
     /// <summary>M10: Hospital facilities, department staffing, operating rooms, wearable fleet, and insurance partners.</summary>
@@ -685,33 +646,14 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
         if (guardError is not null)
             return ServiceResult<FacilityStatisticsResponse>.FromError(guardError);
 
-        var deptAgg = await db.Departments
+        // Project small integer list of per-department employee counts to avoid nested SQL aggregate over subquery.
+        var deptEmpCounts = await db.Departments
             .AsNoTracking()
             .Select(d => d.Employees.Count)
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                Total = g.Count(),
-                MinEmp = g.Min(),
-                MaxEmp = g.Max(),
-                AvgEmp = g.Average(c => (double)c),
-                EmptyDepts = g.Count(c => c == 0)
-            })
-            .FirstOrDefaultAsync(ct);
-
-        var orByStatus = await db.OperatingRooms
-            .AsNoTracking()
-            .GroupBy(o => o.OrStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
             .ToListAsync(ct);
 
-        var wearablesByStatus = await db.WearableDevices
-            .AsNoTracking()
-            .GroupBy(w => w.DeviceStatus)
-            .Select(g => new NamedCountItem(g.Key, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToListAsync(ct);
+        var orByStatus = await GroupCountsAsync(db.OperatingRooms.AsNoTracking(), o => o.OrStatus, ct);
+        var wearablesByStatus = await GroupCountsAsync(db.WearableDevices.AsNoTracking(), w => w.DeviceStatus, ct);
 
         var wearableAgg = await db.WearableDevices
             .AsNoTracking()
@@ -736,19 +678,23 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
                 AvgDisc = g.Average(c => c.DiscountPercentage),
                 MinCov = g.Min(c => c.CoverageLimit),
                 MaxCov = g.Max(c => c.CoverageLimit),
-                AvgCov = g.Average(c => c.CoverageLimit),
-                MaxPatients = g.Max(c => c.Patients.Count)
+                AvgCov = g.Average(c => c.CoverageLimit)
             })
             .FirstOrDefaultAsync(ct);
+
+        var maxPatientsOnCompany = await db.InsuranceCompanies
+            .AsNoTracking()
+            .Select(c => c.Patients.Count)
+            .ToListAsync(ct);
 
         return ServiceResult<FacilityStatisticsResponse>.Ok(new FacilityStatisticsResponse(
             "Hospital Facilities, Wearables & Insurance Partners",
             DateTime.UtcNow,
-            deptAgg?.Total ?? 0,
-            deptAgg?.MinEmp,
-            deptAgg?.MaxEmp,
-            deptAgg is null ? null : Math.Round((decimal)deptAgg.AvgEmp, 2),
-            deptAgg?.EmptyDepts ?? 0,
+            deptEmpCounts.Count,
+            deptEmpCounts.Count == 0 ? null : deptEmpCounts.Min(),
+            deptEmpCounts.Count == 0 ? null : deptEmpCounts.Max(),
+            deptEmpCounts.Count == 0 ? null : Math.Round((decimal)deptEmpCounts.Average(), 2),
+            deptEmpCounts.Count(c => c == 0),
             orByStatus,
             wearablesByStatus,
             wearableAgg?.MinBattery,
@@ -762,7 +708,7 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
             insAgg?.MinCov,
             insAgg?.MaxCov,
             insAgg is null ? null : Math.Round(insAgg.AvgCov, 2),
-            insAgg?.MaxPatients ?? 0));
+            maxPatientsOnCompany.Count == 0 ? 0 : maxPatientsOnCompany.Max()));
     }
 
     private static async Task<SalaryStatsGroup> AggregateSalariesAsync(
@@ -793,4 +739,18 @@ public class ManagerialStatisticsService(AppDbContext db, AccountGuardService gu
 
     internal static decimal? Pct(int numerator, int denominator) =>
         denominator == 0 ? null : Math.Round((decimal)numerator * 100m / denominator, 2);
+
+    private static async Task<IReadOnlyList<NamedCountItem>> GroupCountsAsync<TEntity>(
+        IQueryable<TEntity> query,
+        System.Linq.Expressions.Expression<Func<TEntity, string>> keySelector,
+        CancellationToken ct)
+    {
+        var rows = await query
+            .GroupBy(keySelector)
+            .Select(g => new { Name = g.Key, Count = g.Count() })
+            .OrderByDescending(x => x.Count)
+            .ToListAsync(ct);
+
+        return rows.Select(x => new NamedCountItem(x.Name, x.Count)).ToList();
+    }
 }

@@ -66,7 +66,7 @@ Authorization: Bearer {{doctorToken}}
 Content-Type: application/json
 
 {
-  "apptStatus": "Completed"
+  "status": "Completed"
 }
 
 ### 8. Search patients (expected 200)
@@ -198,7 +198,7 @@ Authorization: Bearer {{doctorToken}}
 Content-Type: application/json
 
 {
-  "dischargeDate": "2026-12-20T14:00:00Z"
+  "dischargeDate": "2026-12-20"
 }
 
 ### 27. Check available operating rooms for slot (expected 200)
@@ -229,7 +229,7 @@ Authorization: Bearer {{doctorToken}}
 Content-Type: application/json
 
 {
-  "surgeryStatus": "In Progress"
+  "status": "In Progress"
 }
 
 ### 31. Reschedule surgery (expected 200)

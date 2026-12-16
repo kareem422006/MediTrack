@@ -223,7 +223,7 @@ public record LoginRequest(
     [Required] string Password,
     [Required] LoginAs? LoginAs);
 
-public record EmailRequest([property: Required, EmailAddress] string Email);
+public record EmailRequest([Required, EmailAddress] string Email);
 
 public record ConfirmEmailRequest(
     [Required, EmailAddress] string Email,

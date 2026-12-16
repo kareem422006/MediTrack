@@ -85,6 +85,8 @@ Copy this template for every completed unit of work. Newest at the bottom.
 - **Follow-up update:**
   - Removed backend default-SVG fallback (`Assets/Defaults/`, `DefaultsPath`, SVG constants) so `GET /api/v1/profile-picture/me` and `/{nationalId}` return `404` when `Person.Profile_pic` is `NULL`, and default avatars are rendered on the frontend.
   - Added dedicated per-feature `.http` test files in `MediTrack/Http/` (`Profile.http`, `Employees.http`, `StaffClinical.http`, `Doctors.http`, `Patients.http`, `Appointments.http`, `DepartmentsAndShifts.http`, `BillingAndInsurance.http`, `FacilitiesAndDiagnostics.http`, `EmergencyAndWearables.http`, `Reports.http`) plus `TestAssets/sample.svg`, and documented them in `PROJECT_DOCS.md` §14.
+  - **Bug fixed during testing:** Removed invalid `[property: ...]` target on positional record `EmailRequest` in `Features/Auth/AuthDtos.cs` (was throwing `InvalidOperationException` in ASP.NET Core MVC model validation on `/api/v1/auth/resend-confirmation` and `/forgot-password`).
+  - **Bug fixed during testing:** Refactored `ManagerialStatisticsService.cs` (`M3`–`M5`, `M7`–`M10`) to avoid nested SQL aggregates / `GroupBy(...).GroupBy(_ => 1)` / `Distinct().Count()` inside `GroupBy(_ => 1)` and `NamedCountItem` constructor projection before `OrderByDescending` (added `GroupCountsAsync` helper projecting anonymous `{ Name, Count }` in SQL first). All 17/17 test suites in `testResults.md` verified passing.
 - **Behavior change?** Additive only: 5 profile-picture routes, 17 admin statistics routes, and additive `CreatedByNationalId` / `CreatedByName` on employee directory/detail DTOs. All existing routes/shapes/status codes preserved.
 
 ---

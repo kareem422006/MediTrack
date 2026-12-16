@@ -13,7 +13,7 @@ public partial class Prescription
 
     public string Frequency { get; set; } = null!;
 
-    public double Dosage { get; set; }
+    public decimal Dosage { get; set; }
 
     public string MedicationName { get; set; } = null!;
 

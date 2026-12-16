@@ -19,9 +19,22 @@ builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"))
 builder.Services.Configure<BrevoSettings>(builder.Configuration.GetSection("Brevo"));
 
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<AccountGuardService>();
+builder.Services.AddScoped<ProfileService>();
+builder.Services.AddScoped<AdminEmployeeService>();
+builder.Services.AddScoped<DepartmentService>();
+builder.Services.AddScoped<OperatingRoomService>();
+builder.Services.AddScoped<DiagnosticTestService>();
+builder.Services.AddScoped<InsuranceCompanyService>();
+builder.Services.AddScoped<OperationalReportService>();
+builder.Services.AddScoped<DepartmentHeadShiftService>();
+builder.Services.AddScoped<StaffAppointmentService>();
 builder.Services.AddScoped<PasswordService>();
 builder.Services.AddScoped<OtpService>();
 builder.Services.AddScoped<JwtTokenService>();
+builder.Services.AddScoped<DoctorService>();
+builder.Services.AddScoped<StaffService>();
+builder.Services.AddScoped<PatientService>();
 builder.Services.AddScoped<DoctorClinicalService>();
 builder.Services.AddScoped<StaffPatientService>();
 builder.Services.AddScoped<WearableTelemetryService>();

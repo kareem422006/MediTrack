@@ -82,19 +82,32 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(20)
                 .IsUnicode(false)
                 .HasColumnName("National_ID");
+            entity.Property(e => e.CreatedBy)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasColumnName("Created_By");
+
+            entity.HasOne(d => d.CreatedByNavigation).WithMany(p => p.InverseCreatedByNavigation)
+                .HasForeignKey(d => d.CreatedBy)
+                .HasConstraintName("FK_Admin_CreatedBy");
 
             entity.HasOne(d => d.National).WithOne(p => p.Admin)
                 .HasForeignKey<Admin>(d => d.NationalId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Admin_Employee");
         });
 
         modelBuilder.Entity<Admission>(entity =>
         {
-            entity.ToTable("Admission");
+            entity.ToTable("Admission", tb => tb.HasTrigger("TR_Admission_Match_Dispatch_Patient"));
 
             entity.HasIndex(e => e.DispatchId, "Dispatch_ID_Admission")
                 .IsUnique()
                 .HasFilter("([Dispatch_ID] IS NOT NULL)");
+
+            entity.HasIndex(e => e.RoomBedNo, "UX_Admission_Active_RoomBed")
+                .IsUnique()
+                .HasFilter("([Discharge_date] IS NULL AND [Room_bed_no] IS NOT NULL)");
 
             entity.Property(e => e.AdmissionId)
                 .HasMaxLength(50)
@@ -187,6 +200,10 @@ public partial class AppDbContext : DbContext
         {
             entity.ToTable("Appointment");
 
+            entity.HasIndex(e => new { e.DoctorNationalId, e.AppointmentDate, e.AppointmentTime }, "UX_Appointment_Doctor_ActiveSlot")
+                .IsUnique()
+                .HasFilter("([Appt_status]<>'Cancelled' AND [Appt_status]<>'Canceled')");
+
             entity.Property(e => e.AppointmentId)
                 .ValueGeneratedNever()
                 .HasColumnName("Appointment_ID");
@@ -225,7 +242,7 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.AlertId);
 
-            entity.ToTable("Clinical_alert");
+            entity.ToTable("Clinical_alert", tb => tb.HasTrigger("TR_Clinical_alert_Verify_Device_Assignment"));
 
             entity.Property(e => e.AlertId)
                 .HasMaxLength(50)
@@ -281,7 +298,7 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.DeptId);
 
-            entity.ToTable("Department");
+            entity.ToTable("Department", tb => tb.HasTrigger("TR_Department_Validate_Head_Dept"));
 
             entity.HasIndex(e => e.DeptName, "Dept_name_Department").IsUnique();
 
@@ -315,6 +332,10 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => new { e.NationalId, e.DeviceId, e.IssuedDate });
 
             entity.ToTable("Device_Assignment");
+
+            entity.HasIndex(e => e.DeviceId, "UX_Device_Assignment_Active_Device")
+                .IsUnique()
+                .HasFilter("([Returned_date] IS NULL)");
 
             entity.Property(e => e.NationalId)
                 .HasMaxLength(20)
@@ -385,6 +406,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.National).WithOne(p => p.Doctor)
                 .HasForeignKey<Doctor>(d => d.NationalId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Doctor_Employee");
         });
 
@@ -392,7 +414,7 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.NationalId);
 
-            entity.ToTable("Employee");
+            entity.ToTable("Employee", tb => tb.HasTrigger("TR_Employee_Protect_Dept_Head"));
 
             entity.Property(e => e.NationalId)
                 .HasMaxLength(20)
@@ -407,6 +429,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.National).WithOne(p => p.Employee)
                 .HasForeignKey<Employee>(d => d.NationalId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Employee_Person");
         });
 
@@ -415,8 +438,6 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.CompanyId);
 
             entity.ToTable("Insurance_company");
-
-            entity.HasIndex(e => e.Address, "Address").IsUnique();
 
             entity.HasIndex(e => e.Email, "Email").IsUnique();
 
@@ -662,6 +683,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.National).WithOne(p => p.Patient)
                 .HasForeignKey<Patient>(d => d.NationalId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Patient_Person");
 
             entity.HasOne(d => d.RegisteredByNavigation).WithMany(p => p.Patients)
@@ -708,7 +730,7 @@ public partial class AppDbContext : DbContext
                 .HasColumnName("National_ID");
             entity.Property(e => e.BirthDate).HasColumnName("Birth_date");
             entity.Property(e => e.City)
-                .HasMaxLength(20)
+                .HasMaxLength(80)
                 .IsUnicode(false);
             entity.Property(e => e.Email)
                 .HasMaxLength(100)
@@ -732,7 +754,7 @@ public partial class AppDbContext : DbContext
                 .IsUnicode(false)
                 .HasColumnName("Middle_Name");
             entity.Property(e => e.Street)
-                .HasMaxLength(30)
+                .HasMaxLength(150)
                 .IsUnicode(false);
             entity.Property(e => e.Username)
                 .HasMaxLength(30)
@@ -810,6 +832,7 @@ public partial class AppDbContext : DbContext
                 .IsUnicode(false)
                 .HasColumnName("Dispensed_by");
             entity.Property(e => e.DispensedDate).HasColumnName("Dispensed_date");
+            entity.Property(e => e.Dosage).HasColumnType("decimal(10, 3)");
             entity.Property(e => e.Duration)
                 .HasMaxLength(50)
                 .IsUnicode(false);
@@ -838,6 +861,8 @@ public partial class AppDbContext : DbContext
         {
             entity.ToTable("Shift");
 
+            entity.HasIndex(e => new { e.EmployeeNationalId, e.StartDatetime }, "IX_Shift_Employee_Start");
+
             entity.Property(e => e.ShiftId)
                 .ValueGeneratedNever()
                 .HasColumnName("Shift_ID");
@@ -845,17 +870,16 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(20)
                 .IsUnicode(false)
                 .HasColumnName("Employee_National_ID");
-            entity.Property(e => e.EndTime)
+            entity.Property(e => e.EndDatetime)
                 .HasPrecision(0)
-                .HasColumnName("End_time");
-            entity.Property(e => e.ShiftDate).HasColumnName("Shift_date");
+                .HasColumnName("End_datetime");
             entity.Property(e => e.ShiftType)
                 .HasMaxLength(30)
                 .IsUnicode(false)
                 .HasColumnName("Shift_type");
-            entity.Property(e => e.StartTime)
+            entity.Property(e => e.StartDatetime)
                 .HasPrecision(0)
-                .HasColumnName("Start_time");
+                .HasColumnName("Start_datetime");
 
             entity.HasOne(d => d.EmployeeNational).WithMany(p => p.Shifts)
                 .HasForeignKey(d => d.EmployeeNationalId)
@@ -878,12 +902,13 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.National).WithOne(p => p.Staff)
                 .HasForeignKey<Staff>(d => d.NationalId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Staff_Employee");
         });
 
         modelBuilder.Entity<Surgery>(entity =>
         {
-            entity.ToTable("Surgery");
+            entity.ToTable("Surgery", tb => tb.HasTrigger("TR_Surgery_Prevent_OR_Overlap"));
 
             entity.Property(e => e.SurgeryId)
                 .ValueGeneratedNever()
@@ -947,6 +972,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.Device).WithMany(p => p.TelemetryReadings)
                 .HasForeignKey(d => d.DeviceId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Telemetry_reading_Wearable_Device");
         });
 
@@ -997,7 +1023,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.Record).WithMany(p => p.TestOrders)
                 .HasForeignKey(d => d.RecordId)
-                .HasConstraintName("FK_Test_order_Test_order");
+                .HasConstraintName("FK_Test_order_Medical_record");
 
             entity.HasOne(d => d.Test).WithMany(p => p.TestOrders)
                 .HasForeignKey(d => d.TestId)
@@ -1013,7 +1039,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => new { e.TeleReadingTime, e.TeleDeviceId }, "Tele_Device_id_Vital_signs")
                 .IsUnique()
-                .HasFilter("([Tele_Device_id] IS NOT NULL)");
+                .HasFilter("([Tele_Reading_time] IS NOT NULL AND [Tele_Device_id] IS NOT NULL)");
 
             entity.Property(e => e.RecordedAt)
                 .HasColumnType("datetime")

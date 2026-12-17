@@ -87,6 +87,12 @@ Copy this template for every completed unit of work. Newest at the bottom.
   - Added dedicated per-feature `.http` test files in `MediTrack/Http/` (`Profile.http`, `Employees.http`, `StaffClinical.http`, `Doctors.http`, `Patients.http`, `Appointments.http`, `DepartmentsAndShifts.http`, `BillingAndInsurance.http`, `FacilitiesAndDiagnostics.http`, `EmergencyAndWearables.http`, `Reports.http`) plus `TestAssets/sample.svg`, and documented them in `PROJECT_DOCS.md` §14.
   - **Bug fixed during testing:** Removed invalid `[property: ...]` target on positional record `EmailRequest` in `Features/Auth/AuthDtos.cs` (was throwing `InvalidOperationException` in ASP.NET Core MVC model validation on `/api/v1/auth/resend-confirmation` and `/forgot-password`).
   - **Bug fixed during testing:** Refactored `ManagerialStatisticsService.cs` (`M3`–`M5`, `M7`–`M10`) to avoid nested SQL aggregates / `GroupBy(...).GroupBy(_ => 1)` / `Distinct().Count()` inside `GroupBy(_ => 1)` and `NamedCountItem` constructor projection before `OrderByDescending` (added `GroupCountsAsync` helper projecting anonymous `{ Name, Count }` in SQL first). All 17/17 test suites in `testResults.md` verified passing.
+  - **Frontend integration fixes:**
+    - Added `Features/Public/` (`PublicController`, `PublicCatalogService`, `PublicDtos`) with `[AllowAnonymous]` `GET /api/v1/public/doctors`, `/departments`, and `/specialties`.
+    - Wired `DoctorClinicalService` onto `DoctorsController` (`GET /api/v1/doctor/telemetry`, `GET /api/v1/doctor/alerts`, `POST /alerts/{alertId}/acknowledge`, `PATCH /alerts/{alertId}/status`, `POST /alerts/{alertId}/follow-up`, `POST /alerts/{alertId}/admit`).
+    - Added `"DepartmentHead"` to JWT `role` claim in `AuthService.IssueTokensAsync` when `Department.HeadNationalId == nationalId`.
+    - Added `SupportedFilters` to `StatisticsCatalogItem` in `AdminStatisticsController.CatalogItems`.
+    - Added `POST /api/v1/auth/switch-mode` (`AuthController.SwitchMode`, `AuthService.SwitchModeAsync`) for single-click `Employee ↔ Patient` token switching.
 - **Behavior change?** Additive only: 5 profile-picture routes, 17 admin statistics routes, and additive `CreatedByNationalId` / `CreatedByName` on employee directory/detail DTOs. All existing routes/shapes/status codes preserved.
 
 ---

@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /portal/
+Disallow: /admin/
+Disallow: /auth/callback
+
+Sitemap: https://portal.clinical-example.org/sitemap.xml

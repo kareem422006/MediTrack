@@ -2,9 +2,9 @@
 
 **Base URL:** `https://localhost:7190`  
 **Testing Tool:** HTTPie (`http`) via User Terminal  
-**Overall Progress:** `17 / 17` Suites Completed  
-**Current Active Suite:** `DONE (All 17 Suites Completed)`  
-**Last Updated By:** `antigravity-agent / 2026-12-16 13:14`
+**Overall Progress:** `18 / 18` Suites Completed  
+**Current Active Suite:** `DONE (All 18 Suites Completed)`  
+**Last Updated By:** `antigravity-agent / 2026-12-16 19:51`
 
 ---
 
@@ -116,6 +116,7 @@ All accounts, emails and passwords are kept in the separate file **`TestAccounts
 | 15 | `AdminStatisticsManagerial.http` | 22 | 22 | 0 | `[x] COMPLETED` |
 | 16 | `AdminStatisticsDetailed.http` | 20 | 20 | 0 | `[x] COMPLETED` |
 | 17 | `AdminAndStaff.http` | 45 | 45 | 0 | `[x] COMPLETED` |
+| 18 | `Public.http` & Frontend Integration | 12 | 12 | 0 | `[x] COMPLETED` |
 
 ---
 
@@ -534,3 +535,19 @@ All accounts, emails and passwords are kept in the separate file **`TestAccounts
 - [x] **17.43** `PUT /api/v1/staff/appointments/1/reschedule` — Reschedule appointment | Auth: Staff | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Verified in Section 7`
 - [x] **17.44** `PATCH /api/v1/staff/appointments/1/check-in` — Check in patient | Auth: Staff | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Verified in Section 7`
 - [x] **17.45** `PATCH /api/v1/staff/appointments/1/cancel` — Cancel appointment | Auth: Staff | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Verified in Section 7`
+
+---
+
+### Section 18: `Public.http` & Frontend Integration Fixes
+- [x] **18.1** `GET /api/v1/public/doctors` — Public doctors list | Auth: None | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `OK`
+- [x] **18.2** `GET /api/v1/public/doctors?specialization=Cardiology` — Public doctors filtered | Auth: None | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `OK`
+- [x] **18.3** `GET /api/v1/public/doctors?minFee=500&maxFee=100` — Invalid fee range | Auth: None | Expected: `400` | Status: `PASS` | Actual: `400` | Notes: `ValidationFailed`
+- [x] **18.4** `GET /api/v1/public/departments` — Public departments list | Auth: None | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `OK`
+- [x] **18.5** `GET /api/v1/public/specialties` — Public specialties showcase | Auth: None | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `OK`
+- [x] **18.6** `POST /api/v1/auth/login` — `DepartmentHead` claim emitted in Employee JWT | Auth: None | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Roles: [Employee, Admin, Doctor, DepartmentHead]`
+- [x] **18.7** `POST /api/v1/auth/switch-mode` — Switch `Employee -> Patient` | Auth: Authorize | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Roles: [Patient]`
+- [x] **18.8** `POST /api/v1/auth/switch-mode` — Switch `Patient -> Employee` | Auth: Authorize | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Roles: [Employee, Admin, Doctor, DepartmentHead]`
+- [x] **18.9** `GET /api/v1/doctor/telemetry` — Doctor monitored telemetry | Auth: Doctor | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `OK`
+- [x] **18.10** `GET /api/v1/doctor/alerts` — Doctor clinical alerts list | Auth: Doctor | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `Returned 2 alerts`
+- [x] **18.11** `POST /api/v1/doctor/alerts/{alertId}/acknowledge` — Acknowledge alert | Auth: Doctor | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `ALT-524B807F857F41278A34 -> Acknowledged`
+- [x] **18.12** `PATCH /api/v1/doctor/alerts/{alertId}/status` — Update alert status (`UnderReview`) | Auth: Doctor | Expected: `200` | Status: `PASS` | Actual: `200` | Notes: `ALT-524B807F857F41278A34 -> UnderReview`

@@ -1,0 +1,58 @@
+name: CI Release Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  static:
+    name: Static & Unit Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run verify:docs
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:unit
+      - run: npm run build
+      - name: Check boot payload gzip budget (<= 4.5 KB)
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const zlib = require('node:zlib');
+            const html = fs.readFileSync('dist/index.html');
+            const gz = zlib.gzipSync(html).length;
+            console.log('dist/index.html gzip bytes:', gz);
+            if (gz > 4608) process.exit(1);
+          "
+
+  e2e:
+    name: Playwright E2E (Shard ${{ matrix.shard }}/4)
+    needs: static
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps
+      - run: npm run build
+      - run: npx playwright test --config=tests/playwright.config.ts --shard=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report-shard-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 14

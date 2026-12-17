@@ -52,7 +52,7 @@ STATUS: DOCUMENTED
 ## 3. Startup and configuration
 
 ### 3.1 `Program.cs`
-- **Registered services:** `AppDbContext` (Scoped), `JwtSettings` / `BrevoSettings` / `ProfilePictureSettings` (Options), `AuthService`, `AccountGuardService`, `ProfileService`, `ProfilePictureService`, `AdminEmployeeService`, `DepartmentService`, `OperatingRoomService`, `DiagnosticTestService`, `InsuranceCompanyService`, `OperationalReportService`, `ManagerialStatisticsService`, `DetailedStatisticsService`, `DepartmentHeadShiftService`, `StaffAppointmentService`, `PasswordService`, `OtpService`, `JwtTokenService`, `DoctorService`, `StaffService`, `PatientService`, `DoctorClinicalService`, `StaffPatientService`, `WearableTelemetryService`, `EmergencyDispatchService`, `BillingService`, `PatientPortalService` (all Scoped), and `BrevoEmailSender` (Typed `HttpClient`). `[src: MediTrack/Program.cs#L28-L60]`
+- **Registered services:** `AppDbContext` (Scoped), `JwtSettings` / `BrevoSettings` / `ProfilePictureSettings` (Options), `AuthService`, `AccountGuardService`, `ProfileService`, `ProfilePictureService`, `PublicCatalogService`, `AdminEmployeeService`, `DepartmentService`, `OperatingRoomService`, `DiagnosticTestService`, `InsuranceCompanyService`, `OperationalReportService`, `ManagerialStatisticsService`, `DetailedStatisticsService`, `DepartmentHeadShiftService`, `StaffAppointmentService`, `PasswordService`, `OtpService`, `JwtTokenService`, `DoctorService`, `StaffService`, `PatientService`, `DoctorClinicalService`, `StaffPatientService`, `WearableTelemetryService`, `EmergencyDispatchService`, `BillingService`, `PatientPortalService` (all Scoped), and `BrevoEmailSender` (Typed `HttpClient`). `[src: MediTrack/Program.cs#L28-L62]`
 - **Static & storage folders:** `MediTrack/Storage/ProfilePictures/` (uploaded user JPEGs, ignored by git). Default avatars are handled on the frontend. `[src: MediTrack/Settings/ProfilePictureSettings.cs]`
 - **Middleware order:** ExceptionHandler (non-dev) → StatusCodePages → Swagger/SwaggerUI + dev-only `/api/v1/auth/dev-sign-in-admin` (dev) → HttpsRedirection → Cors (`"Frontend"`) → Authentication → Authorization → MapControllers → MapFallback (404 JSON). `[src: MediTrack/Program.cs#L93-L138]`
 - **Auth / authorization:** JWT Bearer (`MapInboundClaims = false`, `RoleClaimType = "role"`, `NameClaimType = "sub"`, `ClockSkew = Zero`). `[src: MediTrack/Program.cs#L50-L66]`
@@ -373,6 +373,7 @@ STATUS: DOCUMENTED
 | POST | `/api/v1/auth/login` | AllowAnonymous | `LoginRequest` | `{ accessToken, accessExpiresAt }` + `refreshToken` HttpOnly cookie | `Person`, `Person_Auth`, `Patient`, `Employee`, `Admin`, `Doctor`, `Staff` |
 | POST | `/api/v1/auth/refresh` | AllowAnonymous (cookie) | Cookie `refreshToken` | `{ accessToken, accessExpiresAt }` + rotated cookie | `Person`, `Person_Auth`, `Patient`, `Employee` |
 | POST | `/api/v1/auth/logout` | AllowAnonymous | — | `{ message }` (clears cookie) | — |
+| POST | `/api/v1/auth/switch-mode` | Authorize (any) | `SwitchAccountModeRequest` (`LoginAs`) | `{ accessToken, accessExpiresAt }` + rotated `refreshToken` cookie | `Person`, `Person_Auth`, `Patient`/`Employee` |
 | POST | `/api/v1/auth/forgot-password` | AllowAnonymous | `EmailRequest` | `{ message }` | `Person`, `Person_Auth` |
 | POST | `/api/v1/auth/reset-password` | AllowAnonymous | `ResetPasswordRequest` | `{ message }` | `Person`, `Person_Auth` |
 | POST | `/api/v1/auth/dev-sign-in-admin` | Dev only (`AllowAnonymous`) | `DevAdminRequest` | `{ accessToken, accessExpiresAt }` + cookie | `Person`, `Person_Auth`, `Employee`, `Admin` |
@@ -382,13 +383,13 @@ STATUS: DOCUMENTED
 - **`PatientDetails`:** `BloodType` (≤20), `EmergencyContactName` (≤50), `EmergencyContactPhone` (≤20), `EmergencyRelationship` (≤20), `CompanyId` (≤50), `PolicyNo` (≤50), `ExpiryDate`. If `CompanyId` is set, `PolicyNo` is required; if `CompanyId` is empty, `PolicyNo` and `ExpiryDate` must be empty. `[src: Features/Auth/AuthDtos.cs#PatientDetails]`
 - **`AdminEmployeeDetails`:** `HireDate` (Required), `Salary` (≥0), `DeptId` (optional), `Role` (`Doctor` | `Staff` | `Admin`), `Doctor` (Required iff Role=Doctor: `Specialization` ≤50, `LicenseNo` ≥1, `ConsultationFee` ≥0), `Staff` (Required iff Role=Staff: `JobRole` ≤40). `[src: Features/Auth/AuthDtos.cs#AdminEmployeeDetails]`
 - **`LoginRequest`:** `Identifier` (Required: `@username`, digits-only `NationalId`, or email containing `@`), `Password` (Required), `LoginAs` (Required: `Patient` | `Employee`). `[src: Features/Auth/AuthDtos.cs#LoginRequest]`
-- **`ConfirmEmailRequest`:** `Email` (Required), `Code` (Required, 6 chars). `ResetPasswordRequest`: `Email`, `Code` (6 chars), `NewPassword` (8–100). `[src: Features/Auth/AuthDtos.cs]`
+- **`ConfirmEmailRequest`:** `Email` (Required), `Code` (Required, 6 chars). `ResetPasswordRequest`: `Email`, `Code` (6 chars), `NewPassword` (8–100). `SwitchAccountModeRequest`: `LoginAs` (Required: `Patient` | `Employee`). `[src: Features/Auth/AuthDtos.cs]`
 
 #### Service Logic & Security Details
 - **Passwords:** PBKDF2 via ASP.NET Core `PasswordHasher<object>`. `[src: Features/Auth/AuthSecurityServices.cs#PasswordService]`
 - **OTP:** 6-digit CSPRNG (`RandomNumberGenerator`), stored as HMAC-SHA256 of `"{nationalId}|{purpose}|{code}"` keyed by `Jwt:Key` in `Person_Auth.Code_hash`, expires in **10 minutes**. `[src: Features/Auth/AuthService.cs#SetCode, Features/Auth/AuthSecurityServices.cs#OtpService]`
 - **Tokens:** Access token claims `sub` (NationalId) and `role` (array). Refresh token claims `sub` and `login_as` (`Patient` or `Employee`), audience `{Jwt:Audience}.refresh`, stored in HttpOnly Secure cookie `refreshToken` on path `/api/v1/auth`. `[src: Features/Auth/AuthSecurityServices.cs#JwtTokenService, Features/Auth/AuthController.cs]`
-- **Roles in token:** If `loginAs == Patient` → `["Patient"]`. If `loginAs == Employee` → `"Employee"` + `"Admin"` (if `Admin` row) + `"Doctor"` (if `Doctor` row) + `"Staff"` and `Staff.JobRole` (if `Staff` row). `[src: Features/Auth/AuthService.cs#IssueTokensAsync]`
+- **Roles in token:** If `loginAs == Patient` → `["Patient"]`. If `loginAs == Employee` → `"Employee"` + `"Admin"` (if `Admin` row) + `"Doctor"` (if `Doctor` row) + `"DepartmentHead"` (if `Department.HeadNationalId == nationalId`) + `"Staff"` and `Staff.JobRole` (if `Staff` row). `[src: Features/Auth/AuthService.cs#IssueTokensAsync]`
 - **`AccountGuardService`:** Verifies caller exists in target role table (`Admins`, `Staff`, `Employees`, `Doctors`) AND has an active, email-confirmed `Person_Auth` (`EmailConfirmed == true && PasswordHash != null`). `EnsureDepartmentHeadAsync` also verifies `Department.HeadNationalId == callerNationalId`. `[src: Features/Auth/AccountGuardService.cs]`
 
 ---
@@ -519,9 +520,20 @@ STATUS: DOCUMENTED
 | POST | `surgeries` | `BookSurgeryRequest` | `SurgeryDto` (201) | `Surgery`, `Operating_room` |
 | PATCH | `surgeries/{surgeryId:long}/status` | `UpdateSurgeryStatusRequest` | `{ message }` | `Surgery` |
 | PUT | `surgeries/{surgeryId:long}/reschedule` | `RescheduleSurgeryRequest` | `SurgeryDto` | `Surgery`, `Operating_room` |
+| GET | `telemetry` | Query: `patientNationalId?`, `deviceId?`, `activeOnly=true`, `anomaliesOnly=false`, `from?`, `to?`, `maxReadingsPerPatient=20` | `IReadOnlyList<MonitoredPatientTelemetryDto>` | `Device_Assignment`, `Telemetry_reading`, `Wearable_Device` |
+| GET | `alerts` | Query: `status?`, `severity?`, `patientNationalId?`, `unacknowledgedOnly=false` | `IReadOnlyList<ClinicalAlertDto>` | `Clinical_alert`, `Telemetry_reading`, `Ambulance_Dispatch` |
+| POST | `alerts/{alertId}/acknowledge` | — | `ClinicalAlertDto` | `Clinical_alert` |
+| PATCH | `alerts/{alertId}/status` | `UpdateAlertStatusRequest` | `ClinicalAlertDto` | `Clinical_alert` |
+| POST | `alerts/{alertId}/follow-up` | `InitiateFollowUpCareRequest` | `FollowUpCareResultDto` (201) | `Clinical_alert`, `Appointment`, `Medical_record` |
+| POST | `alerts/{alertId}/admit` | `InitiateEmergencyAdmissionRequest` | `EmergencyAdmissionResultDto` (201) | `Clinical_alert`, `Admission`, `Ambulance_Dispatch` |
 
-#### `DoctorClinicalService` (not currently exposed on a separate controller; registered in DI)
-- `GetMonitoredPatientsTelemetryAsync`, `GetClinicalAlertsAsync`, `AcknowledgeAlertAsync`, `UpdateAlertStatusAsync`, `InitiateFollowUpCareAsync`, `InitiateEmergencyAdmissionAsync`. `[src: Features/Doctors/DoctorClinicalService.cs]`
+#### `DoctorClinicalService` (wired to `DoctorsController` above)
+- `GetMonitoredPatientsTelemetryAsync`, `GetClinicalAlertsAsync`, `AcknowledgeAlertAsync`, `UpdateAlertStatusAsync`, `InitiateFollowUpCareAsync`, `InitiateEmergencyAdmissionAsync`. `[src: Features/Doctors/DoctorClinicalService.cs, Features/Doctors/DoctorsController.cs]`
+- **DTOs:**
+  - `UpdateAlertStatusRequest`: `AlertStatus` (Required, ≤50; allowed: `Open`, `Active`, `Acknowledged`, `UnderReview`, `Escalated`, `Resolved`, `Dismissed`).
+  - `InitiateFollowUpCareRequest`: `AppointmentDate?`, `AppointmentTime?`, `Reason` (Required, ≤250), `Diagnosis?` (≤500), `Notes?` (≤500), `ResolveAlert` (`bool = true`). Returns `FollowUpCareResultDto(AlertId, AlertStatus, AppointmentId, MedicalRecordId)`.
+  - `InitiateEmergencyAdmissionRequest`: `Reason` (Required, ≤500), `RoomBedNo?` (≥1), `AdmissionStatus?` (≤50, defaults to `Admitted`), `LinkDispatchIfAvailable` (`bool = true`), `EscalateAlert` (`bool = true`). Returns `EmergencyAdmissionResultDto(AlertId, AlertStatus, AdmissionId, AdmissionStatus, AdmissionDate, RoomBedNo, DispatchId)`.
+  - `MonitoredPatientTelemetryDto(PatientNationalId, PatientName, DeviceId, SerialCode, DeviceModel, DeviceStatus, BatteryLevel, IssuedDate, ReturnedDate, Readings)` where each reading is `DoctorTelemetryReadingDto(DeviceId, SerialCode, DeviceModel, ReadingTime, HeartRateBpm, SpO2Percentage, EcgRhythm, AnomalyScore, SeverityLevel)`. `[src: Features/Doctors/DoctorDtos.cs]`
 
 #### Business Rules
 - Doctors can only edit/cancel medical records, test orders, prescriptions, appointments, and surgeries that they own (`DoctorNationalId == caller`). `[src: Features/Doctors/DoctorService.cs]`
@@ -763,7 +775,7 @@ STATUS: DOCUMENTED
 #### Endpoints (`/api/v1/admin/statistics`)
 | ID | Method | Route | Query Params | Response DTO |
 |---|---|---|---|---|
-| Catalog | GET | `/api/v1/admin/statistics/catalog` | — | `IReadOnlyList<StatisticsCatalogItem>` |
+| Catalog | GET | `/api/v1/admin/statistics/catalog` | — | `IReadOnlyList<StatisticsCatalogItem>` (includes `SuggestedWidget` and `SupportedFilters`) |
 | M1 | GET | `/api/v1/admin/statistics/managerial/workforce` | — | `WorkforceStatisticsResponse` |
 | M2 | GET | `/api/v1/admin/statistics/managerial/salaries` | — | `SalaryStatisticsResponse` |
 | M3 | GET | `/api/v1/admin/statistics/managerial/patients` | — | `PatientStatisticsResponse` |
@@ -797,6 +809,33 @@ STATUS: DOCUMENTED
 - **D3 `doctor-performance`:** Per-doctor `Appointments` (date-filtered), `Completed`, `Cancelled`, `NoShow`, `CompletionRatePct`, `DistinctPatients`, `Surgeries`, `MedicalRecords`, `Prescriptions`, `EstimatedRevenue` (`Completed * ConsultationFee`). Default sort `Completed desc`. `[src: Features/Statistics/DetailedStatisticsService.cs#GetDoctorPerformanceAsync]`
 - **D4 `appointments-over-time`:** `groupBy=day|week|month` (default `month`; week starts Monday). Defaults to last 12 months, rejects >3 years with 400. Default sort `Period desc`. `[src: Features/Statistics/DetailedStatisticsService.cs#GetAppointmentsOverTimeAsync]`
 - **D5 `billing-breakdown`:** `groupBy=company|status|month` (default `company`; null `Company_id` → `"Self-pay"`). Default sort `GrossBilled desc`. `[src: Features/Statistics/DetailedStatisticsService.cs#GetBillingBreakdownAsync]`
+- **Report filter support (`SupportedFilters` in `/catalog`):**
+  - `M1`, `M2`, `M3`, `M10`: `[]` (zero query parameters).
+  - `M4`–`M9`: `["fromDate", "toDate"]`.
+  - `D1`: `["page", "pageSize", "sortBy", "sortDir", "search"]`.
+  - `D2`: `["page", "pageSize", "sortBy", "sortDir", "minEmployees", "search"]`.
+  - `D3`: `["page", "pageSize", "sortBy", "sortDir", "fromDate", "toDate", "deptId", "specialization", "search"]`.
+  - `D4`: `["page", "pageSize", "sortBy", "sortDir", "fromDate", "toDate", "groupBy", "deptId", "doctorNationalId"]`.
+  - `D5`: `["page", "pageSize", "sortBy", "sortDir", "fromDate", "toDate", "groupBy", "status"]`. `[src: Features/Statistics/AdminStatisticsController.cs#CatalogItems]`
+
+---
+
+### 7.18 Public Catalog (`Features/Public/`)   STATUS: DOCUMENTED
+**Files:** `PublicController.cs`, `PublicCatalogService.cs`, `PublicDtos.cs` `[src: Features/Public/]`
+**Purpose:** Anonymous read-only endpoints for the unregistered home page (`/`) and specialty showcase without requiring login.
+**Who can use it:** Public (`[AllowAnonymous]`). `[src: Features/Public/PublicController.cs]`
+
+#### Endpoints (`/api/v1/public`)
+| Method | Route | Query Params | Response DTO | Tables |
+|---|---|---|---|---|
+| GET | `/api/v1/public/doctors` | `specialization?`, `deptId?`, `departmentName?`, `minFee?`, `maxFee?`, `search?` | `IReadOnlyList<PublicDoctorDto>` | `Doctor`, `Employee`, `Person`, `Person_Auth`, `Department` |
+| GET | `/api/v1/public/departments` | `search?` | `IReadOnlyList<PublicDepartmentDto>` | `Department`, `Doctor`, `Employee`, `Operating_room` |
+| GET | `/api/v1/public/specialties` | — | `IReadOnlyList<PublicSpecialtyDto>` | `Doctor`, `Person_Auth` |
+
+#### DTOs & Filtering Rules
+- **`PublicDoctorDto`:** `NationalId`, `FullName`, `Specialization`, `ConsultationFee`, `DeptId`, `DeptName`, `Building`, `Floor`, `DepartmentPhone`, `HasCustomPicture`. Excludes deactivated doctors (`PasswordHash == null && !EmailConfirmed`); returns `400` if `minFee > maxFee`. `[src: Features/Public/PublicDtos.cs, Features/Public/PublicCatalogService.cs#GetDoctorsAsync]`
+- **`PublicDepartmentDto`:** `DeptId`, `DeptName`, `Building`, `Floor`, `PhoneNo`, `HeadName`, `DoctorsCount`, `OperatingRoomsCount`. `[src: Features/Public/PublicDtos.cs, Features/Public/PublicCatalogService.cs#GetDepartmentsAsync]`
+- **`PublicSpecialtyDto`:** `Specialization`, `DoctorsCount` (active doctors grouped by `Specialization`, ordered by count desc then name). `[src: Features/Public/PublicDtos.cs, Features/Public/PublicCatalogService.cs#GetSpecialtiesAsync]`
 
 ---
 
@@ -814,6 +853,7 @@ STATUS: DOCUMENTED
 | `AuthController` | POST | `/api/v1/auth/login` | AllowAnonymous | `Login` |
 | `AuthController` | POST | `/api/v1/auth/refresh` | AllowAnonymous | `Refresh` |
 | `AuthController` | POST | `/api/v1/auth/logout` | AllowAnonymous | `Logout` |
+| `AuthController` | POST | `/api/v1/auth/switch-mode` | Authorize (any) | `SwitchMode` |
 | `AuthController` | POST | `/api/v1/auth/forgot-password` | AllowAnonymous | `Forgot` |
 | `AuthController` | POST | `/api/v1/auth/reset-password` | AllowAnonymous | `Reset` |
 | `ProfileController` | GET | `/api/v1/profile/me` | Admin, Staff | `GetMyProfile` |
@@ -891,6 +931,12 @@ STATUS: DOCUMENTED
 | `DoctorsController` | POST | `/api/v1/doctor/surgeries` | Doctor | `BookSurgery` |
 | `DoctorsController` | PATCH | `/api/v1/doctor/surgeries/{surgeryId:long}/status` | Doctor | `UpdateSurgeryStatus` |
 | `DoctorsController` | PUT | `/api/v1/doctor/surgeries/{surgeryId:long}/reschedule` | Doctor | `RescheduleSurgery` |
+| `DoctorsController` | GET | `/api/v1/doctor/telemetry` | Doctor | `GetMonitoredTelemetry` |
+| `DoctorsController` | GET | `/api/v1/doctor/alerts` | Doctor | `GetClinicalAlerts` |
+| `DoctorsController` | POST | `/api/v1/doctor/alerts/{alertId}/acknowledge` | Doctor | `AcknowledgeAlert` |
+| `DoctorsController` | PATCH | `/api/v1/doctor/alerts/{alertId}/status` | Doctor | `UpdateAlertStatus` |
+| `DoctorsController` | POST | `/api/v1/doctor/alerts/{alertId}/follow-up` | Doctor | `InitiateFollowUpCare` |
+| `DoctorsController` | POST | `/api/v1/doctor/alerts/{alertId}/admit` | Doctor | `InitiateEmergencyAdmission` |
 | `StaffController` | GET | `/api/v1/staff/beds/availability` | Staff | `GetBedAvailability` |
 | `StaffController` | GET | `/api/v1/staff/admissions` | Staff | `GetAdmissions` |
 | `StaffController` | PATCH | `/api/v1/staff/admissions/{admissionId}/bed` | Staff | `AssignOrTransferBed` |
@@ -976,6 +1022,9 @@ STATUS: DOCUMENTED
 | `AdminStatisticsController` | GET | `/api/v1/admin/statistics/detailed/doctor-performance` | Admin | `GetDoctorPerformance` |
 | `AdminStatisticsController` | GET | `/api/v1/admin/statistics/detailed/appointments-over-time` | Admin | `GetAppointmentsOverTime` |
 | `AdminStatisticsController` | GET | `/api/v1/admin/statistics/detailed/billing-breakdown` | Admin | `GetBillingBreakdown` |
+| `PublicController` | GET | `/api/v1/public/doctors` | AllowAnonymous | `GetDoctors` |
+| `PublicController` | GET | `/api/v1/public/departments` | AllowAnonymous | `GetDepartments` |
+| `PublicController` | GET | `/api/v1/public/specialties` | AllowAnonymous | `GetSpecialties` |
 
 STATUS: DOCUMENTED
 
@@ -1004,6 +1053,9 @@ STATUS: DOCUMENTED
 | Upload/delete own profile picture | yes | yes | yes | yes |
 | View profile pictures | self + doctors only | yes (all) | yes (all) | yes (all) |
 | View admin statistics (managerial + detailed + catalog) | no | no | no | yes |
+| Browse public doctors, departments & specialties (`/api/v1/public/*`) | yes | yes | yes | yes |
+| Switch between Employee & Patient modes (`/api/v1/auth/switch-mode`) | yes | yes | yes | yes |
+| Monitor patient telemetry & clinical alerts (`/api/v1/doctor/telemetry`, `/alerts`) | no | no | yes | no |
 
 STATUS: DOCUMENTED
 
@@ -1065,6 +1117,7 @@ MediTrack/
     │   ├── Patients/
     │   ├── Profile/
     │   ├── ProfilePictures/
+    │   ├── Public/
     │   ├── Reports/
     │   ├── Staff/
     │   ├── Statistics/
@@ -1119,7 +1172,7 @@ STATUS: DOCUMENTED
 
 ## 14. HTTP test suite (`MediTrack/Http/`)
 
-Every feature group has a dedicated `.http` file in `MediTrack/Http/`. All **17 / 17** suites were executed and verified passing against `https://localhost:7190` (results tracked in `testResults.md`; test accounts in `TestAccounts.md`). `[src: MediTrack/Http/, testResults.md, TestAccounts.md]`
+Every feature group has a dedicated `.http` file in `MediTrack/Http/`. All **18 / 18** suites were executed and verified passing against `https://localhost:7190` (results tracked in `testResults.md`; test accounts in `TestAccounts.md`). `[src: MediTrack/Http/, testResults.md, TestAccounts.md]`
 
 | File | Feature group covered | Section |
 |---|---|---|
@@ -1140,5 +1193,6 @@ Every feature group has a dedicated `.http` file in `MediTrack/Http/`. All **17 
 | `Http/AdminStatisticsDetailed.http` | All 5 detailed reports (`D1`–`D5` + `D1` drill-down), `sortBy`/`groupBy` whitelists, paging, 400/401/403 checks | §7.17 |
 | `Http/AdminCreatorReport.http` | `Admin.Created_By` end-to-end verification across creation, promotion, non-admin null limitation, and `D1` | §7.3, §7.17 |
 | `Http/AdminAndStaff.http` | Legacy combined Admin & Staff walkthrough retained from initial repo | §7.2–§7.15 |
+| `Http/Public.http` | Anonymous public doctors, departments, and specialties directory | §7.18 |
 
 STATUS: DOCUMENTED

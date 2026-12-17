@@ -1,0 +1,168 @@
+:root {
+  color-scheme: light;
+
+  /* 8045779.jpg Inspired Clinical Palette */
+  --surface-canvas: #FFFFFF;
+  --surface-page: #F4F9FC;
+  --surface-card: #FFFFFF;
+  --surface-elevated: #FFFFFF;
+  --surface-subtle: #EAF4FA;
+  --surface-tint: #DDF2FC;
+  --surface-skeleton: #E2EEF5;
+  --border-subtle: #DCE9F2;
+  --border-strong: #B6D0E2;
+
+  --brand-deep: #042A49;
+  --brand-primary: #0B5A97;
+  --brand-accent: #26DEC0;
+  --brand-highlight: #73CDF0;
+  --brand-solid: #0B5A97;
+  --brand-solid-hover: #084676;
+  --brand-solid-ink: #FFFFFF;
+  --brand-secondary: #0EA5E9;
+
+  --ink-primary: #042A49;
+  --ink-muted: #4A657A;
+  --status-success: #15803D;
+  --status-success-ink: #166534;
+  --status-error: #DC2626;
+  --status-warn: #B45309;
+  --status-error-surface: #FEF2F2;
+  --status-warn-surface: #FFFBEB;
+
+  /* Shadows */
+  --shadow-card: 0 2px 6px rgba(4, 42, 73, 0.06), 0 8px 20px rgba(4, 42, 73, 0.06);
+  --shadow-card-hover: 0 12px 28px rgba(4, 42, 73, 0.12);
+  --shadow-modal: 0 24px 48px rgba(4, 42, 73, 0.2);
+
+  /* Typography */
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-fast: 160ms;
+  --duration-medium: 280ms;
+  --duration-morph: 320ms;
+  --duration-exit: 240ms;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+
+  /* Focus & Input Rings (clean, single-layer) */
+  --focus-ring: 0 0 0 3px rgba(11, 90, 151, 0.16);
+  --invalid-ring: 0 0 0 3px rgba(220, 38, 38, 0.14);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-canvas: #061A2E;
+  --surface-page: #09213A;
+  --surface-card: #0D2945;
+  --surface-elevated: #123456;
+  --surface-subtle: #143A5E;
+  --surface-tint: #0E416B;
+  --surface-skeleton: #183E61;
+  --border-subtle: #1B4266;
+  --border-strong: #2C5D8A;
+
+  --brand-deep: #F0F9FF;
+  --brand-primary: #38BDF8;
+  --brand-accent: #26DEC0;
+  --brand-highlight: #0C4A6E;
+  --brand-solid: #0284C7;
+  --brand-solid-hover: #0EA5E9;
+  --brand-solid-ink: #FFFFFF;
+  --brand-secondary: #38BDF8;
+
+  --ink-primary: #F0F9FF;
+  --ink-muted: #B8D0E4;
+  --status-success: #22C55E;
+  --status-success-ink: #4ADE80;
+  --status-error: #FCA5A5;
+  --status-warn: #FCD34D;
+  --status-error-surface: rgba(220, 38, 38, 0.2);
+  --status-warn-surface: rgba(180, 83, 9, 0.2);
+
+  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.32);
+  --shadow-card-hover: 0 12px 28px rgba(0, 0, 0, 0.42);
+  --focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.22);
+  --invalid-ring: 0 0 0 3px rgba(248, 113, 113, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-medium: 0ms;
+    --duration-morph: 150ms;
+    --duration-exit: 0ms;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ink-primary);
+  background-color: var(--surface-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Clean focus ring for buttons/links */
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+/* Single crisp border + halo for form inputs (never double-outlined) */
+.field-input {
+  width: 100%;
+  min-height: 2.75rem;
+  border-radius: 0.75rem;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--surface-card);
+  padding: 0 0.875rem;
+  font-size: 0.875rem;
+  color: var(--ink-primary);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.field-input:focus {
+  border-color: var(--brand-primary);
+  box-shadow: var(--focus-ring);
+}
+
+.field-input[aria-invalid='true'] {
+  border-color: var(--status-error);
+  box-shadow: var(--invalid-ring);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-form-container {
+  width: 100%;
+  padding-inline: 1rem;
+  margin-inline: auto;
+}
+
+@media (min-width: 640px) {
+  .portal-form-container {
+    max-width: 28rem;
+    padding-inline: 0;
+  }
+}

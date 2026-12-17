@@ -1,43 +1,70 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { AuthSession } from './authSession';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { extractApiError, fetchWithAuth, type AuthSession } from './authSession';
+
+interface AvatarRecord {
+  ownerId: string;
+  url: string;
+}
 
 export function useMyAvatar(session: AuthSession | null) {
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarRecord, setAvatarRecord] = useState<AvatarRecord | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const activeUrlRef = useRef<string | null>(null);
+
+  const replaceAvatarUrl = useCallback((next: AvatarRecord | null) => {
+    const prevUrl = activeUrlRef.current;
+    if (prevUrl && prevUrl !== next?.url) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    activeUrlRef.current = next?.url ?? null;
+    setAvatarRecord(next);
+  }, []);
 
   useEffect(() => {
-    if (!session) {
-      setAvatarUrl(null);
-      return;
-    }
+    return () => {
+      if (activeUrlRef.current) {
+        URL.revokeObjectURL(activeUrlRef.current);
+        activeUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
 
     const controller = new AbortController();
-    let objectUrl: string | null = null;
+    const ownerId = session.nationalId;
 
     void (async () => {
       try {
-        const infoRes = await fetch('/api/v1/profile-picture/me/info', {
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${session.accessToken}`,
-          },
-          signal: controller.signal,
-        });
+        const infoRes = await fetchWithAuth(
+          '/api/v1/profile-picture/me/info',
+          { signal: controller.signal },
+          session.accessToken,
+        );
         if (!infoRes.ok) return;
         const info = (await infoRes.json()) as { hasCustomPicture?: boolean };
-        if (!info.hasCustomPicture) return;
+        if (!info.hasCustomPicture) {
+          if (!controller.signal.aborted) {
+            replaceAvatarUrl(null);
+          }
+          return;
+        }
 
-        const picRes = await fetch('/api/v1/profile-picture/me', {
-          headers: { Authorization: `Bearer ${session.accessToken}` },
-          signal: controller.signal,
-        });
+        const picRes = await fetchWithAuth(
+          '/api/v1/profile-picture/me',
+          { headers: { Accept: 'image/*' }, signal: controller.signal },
+          session.accessToken,
+        );
         if (!picRes.ok) return;
         const blob = await picRes.blob();
-        objectUrl = URL.createObjectURL(blob);
-        if (!controller.signal.aborted) {
-          setAvatarUrl(objectUrl);
+        const objectUrl = URL.createObjectURL(blob);
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(objectUrl);
+          return;
         }
+        replaceAvatarUrl({ ownerId, url: objectUrl });
       } catch {
         // Fallback to default SVG
       }
@@ -45,9 +72,8 @@ export function useMyAvatar(session: AuthSession | null) {
 
     return () => {
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [session]);
+  }, [session, replaceAvatarUrl]);
 
   const uploadAvatar = useCallback(
     async (file: File, overrideSession?: AuthSession) => {
@@ -60,24 +86,26 @@ export function useMyAvatar(session: AuthSession | null) {
         const formData = new FormData();
         formData.append('file', file);
 
-        const res = await fetch('/api/v1/profile-picture/me', {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${targetSession.accessToken}` },
-          body: formData,
-        });
+        const res = await fetchWithAuth(
+          '/api/v1/profile-picture/me',
+          { method: 'PUT', body: formData },
+          targetSession.accessToken,
+        );
 
         if (!res.ok) {
-          const err = (await res.json().catch(() => ({}))) as { message?: string };
-          setUploadError(err.message || 'Unable to upload profile picture.');
+          setUploadError(await extractApiError(res, 'Unable to upload profile picture.'));
           return;
         }
 
-        const picRes = await fetch('/api/v1/profile-picture/me', {
-          headers: { Authorization: `Bearer ${targetSession.accessToken}` },
-        });
+        const picRes = await fetchWithAuth(
+          '/api/v1/profile-picture/me',
+          { headers: { Accept: 'image/*' } },
+          targetSession.accessToken,
+        );
         if (picRes.ok) {
           const blob = await picRes.blob();
-          setAvatarUrl(URL.createObjectURL(blob));
+          const nextUrl = URL.createObjectURL(blob);
+          replaceAvatarUrl({ ownerId: targetSession.nationalId, url: nextUrl });
         }
       } catch {
         setUploadError('Upload failed. Please try a JPEG or PNG under 1 MB.');
@@ -85,7 +113,7 @@ export function useMyAvatar(session: AuthSession | null) {
         setUploading(false);
       }
     },
-    [session, uploading],
+    [session, uploading, replaceAvatarUrl],
   );
 
   const deleteAvatar = useCallback(async () => {
@@ -94,21 +122,25 @@ export function useMyAvatar(session: AuthSession | null) {
     setUploadError(null);
 
     try {
-      const res = await fetch('/api/v1/profile-picture/me', {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session.accessToken}` },
-      });
+      const res = await fetchWithAuth(
+        '/api/v1/profile-picture/me',
+        { method: 'DELETE' },
+        session.accessToken,
+      );
       if (res.ok) {
-        setAvatarUrl(null);
+        replaceAvatarUrl(null);
       } else {
-        setUploadError('Unable to remove profile picture.');
+        setUploadError(await extractApiError(res, 'Unable to remove profile picture.'));
       }
     } catch {
       setUploadError('Connection interrupted while removing picture.');
     } finally {
       setUploading(false);
     }
-  }, [session, uploading]);
+  }, [session, uploading, replaceAvatarUrl]);
+
+  const avatarUrl =
+    session && avatarRecord?.ownerId === session.nationalId ? avatarRecord.url : null;
 
   return { avatarUrl, uploading, uploadError, uploadAvatar, deleteAvatar };
 }

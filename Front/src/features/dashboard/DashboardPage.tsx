@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { PasswordChecklist } from '../../components/forms/PasswordChecklist';
 import { PasswordToggleButton } from '../../components/forms/PasswordToggleButton';
 import {
@@ -6,10 +6,26 @@ import {
   isValidEgyptianPhone,
 } from '../../components/forms/passwordRules';
 import { DoctorProfileModal } from '../doctors/DoctorProfileModal';
+import { useDoctorPhoto } from '../doctors/useDoctorPhoto';
 import type { PublicDoctor } from '../doctors/doctorsApi';
-import { AdminWorkspace } from '../admin/AdminWorkspace';
 import { formatSafeStat } from '../stats/formatSafeStat';
-import type { AuthSession } from '../auth/authSession';
+import {
+  extractApiError,
+  fetchWithAuth,
+  switchAccountMode,
+  unwrapApiData,
+  type AuthSession,
+} from '../auth/authSession';
+
+const AdminWorkspace = lazy(() =>
+  import('../admin/AdminWorkspace').then((m) => ({ default: m.AdminWorkspace })),
+);
+const DoctorWorkspace = lazy(() =>
+  import('../doctors/DoctorWorkspace').then((m) => ({ default: m.DoctorWorkspace })),
+);
+const StaffWorkspace = lazy(() =>
+  import('../staff/StaffWorkspace').then((m) => ({ default: m.StaffWorkspace })),
+);
 
 export interface DashboardPageProps {
   session: AuthSession;
@@ -22,7 +38,8 @@ export interface DashboardPageProps {
   onBrowseDoctors: () => void;
 }
 
-type PatientTab = 'appointments' | 'prescriptions' | 'invoices' | 'alerts';
+type PatientTab = 'appointments' | 'records' | 'labs' | 'prescriptions' | 'invoices' | 'alerts';
+type EmployeeWorkspaceId = 'admin' | 'doctor' | 'staff';
 
 interface ContactProfile {
   fullName?: string;
@@ -38,19 +55,11 @@ interface ContactProfile {
 
 interface PatientSummary {
   appointments: Array<Record<string, unknown>>;
+  records: Array<Record<string, unknown>>;
+  labs: Array<Record<string, unknown>>;
   prescriptions: Array<Record<string, unknown>>;
   invoices: Array<Record<string, unknown>>;
   alerts: Array<Record<string, unknown>>;
-}
-
-interface DoctorSummary {
-  appointmentsCount: number;
-  alertsCount: number;
-}
-
-interface StaffSummary {
-  appointmentsCount: number;
-  pendingTestsCount: number;
 }
 
 interface SavedCard {
@@ -127,13 +136,41 @@ function readCachedProfile(nationalId: string): ContactProfile {
 
 function writeCachedProfile(nationalId: string, profile: ContactProfile): void {
   try {
-    window.localStorage.setItem(
-      getProfileCacheKey(nationalId),
-      JSON.stringify(profile),
-    );
+    window.localStorage.setItem(getProfileCacheKey(nationalId), JSON.stringify(profile));
   } catch {
     // Ignore storage errors
   }
+}
+
+function getAppointmentStatus(appt: Record<string, unknown>): string {
+  return String(appt.apptStatus ?? appt.status ?? 'Scheduled');
+}
+
+function AppointmentDoctorAvatar({
+  doctorNationalId,
+  doctorName,
+  publicDoctors,
+  session,
+}: {
+  doctorNationalId: string;
+  doctorName: string;
+  publicDoctors: PublicDoctor[];
+  session: AuthSession;
+}) {
+  const matched = publicDoctors.find((d) => d.nationalId === doctorNationalId);
+  const photoSrc = useDoctorPhoto(
+    doctorNationalId || undefined,
+    Boolean(matched?.hasCustomPicture),
+    matched?.photoUrl,
+    session,
+  );
+  return (
+    <img
+      src={photoSrc ?? '/default-doctor.svg'}
+      alt={doctorName}
+      className="h-12 w-12 rounded-full border border-[var(--border-subtle)] object-cover"
+    />
+  );
 }
 
 export function DashboardPage({
@@ -146,27 +183,51 @@ export function DashboardPage({
   onSignOut,
   onBrowseDoctors,
 }: DashboardPageProps) {
-  const isAdmin = session.roles.includes('Admin');
-  const isDoctor = !isAdmin && session.roles.includes('Doctor');
-  const isStaff = !isAdmin && !isDoctor && session.roles.includes('Staff');
   const isPatient = session.loginAs === 'Patient';
+  const hasAdminRole = !isPatient && session.roles.includes('Admin');
+  const hasDoctorRole = !isPatient && session.roles.includes('Doctor');
+  const hasStaffRole = !isPatient && session.roles.includes('Staff');
+  const useProfileMeEndpoint = hasAdminRole || hasStaffRole;
+  const isDoctorOnly = !isPatient && hasDoctorRole && !useProfileMeEndpoint;
+
+  const availableWorkspaces: EmployeeWorkspaceId[] = [
+    ...(hasAdminRole ? (['admin'] as const) : []),
+    ...(hasDoctorRole ? (['doctor'] as const) : []),
+    ...(hasStaffRole ? (['staff'] as const) : []),
+  ];
+  const [selectedWorkspace, setSelectedWorkspace] = useState<EmployeeWorkspaceId>(
+    () => availableWorkspaces[0] ?? 'admin',
+  );
+  const effectiveWorkspace: EmployeeWorkspaceId | null = availableWorkspaces.includes(
+    selectedWorkspace,
+  )
+    ? selectedWorkspace
+    : (availableWorkspaces[0] ?? null);
+
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const [modeSwitchErr, setModeSwitchErr] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<PatientTab>('appointments');
   const [patientSummary, setPatientSummary] = useState<PatientSummary | null>(null);
-  const [doctorSummary, setDoctorSummary] = useState<DoctorSummary | null>(null);
-  const [staffSummary, setStaffSummary] = useState<StaffSummary | null>(null);
+  const [patientReloadTick, setPatientReloadTick] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const [publicDoctors, setPublicDoctors] = useState<PublicDoctor[]>([]);
   const [selectedDoctor, setSelectedDoctor] = useState<PublicDoctor | null>(null);
-  const [selectedAppointment, setSelectedAppointment] = useState<Record<string, unknown> | null>(null);
-  const [selectedPrescription, setSelectedPrescription] = useState<Record<string, unknown> | null>(null);
+  const [selectedAppointment, setSelectedAppointment] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const [cancellingAppt, setCancellingAppt] = useState(false);
+  const [apptActionErr, setApptActionErr] = useState<string | null>(null);
+  const [selectedPrescription, setSelectedPrescription] = useState<Record<string, unknown> | null>(
+    null,
+  );
   const [selectedInvoice, setSelectedInvoice] = useState<Record<string, unknown> | null>(null);
   const [savedCards, setSavedCards] = useState<SavedCard[]>(() =>
     readSavedCards(session.nationalId),
   );
-  const [selectedCardId, setSelectedCardId] = useState<string>(() =>
-    readSavedCards(session.nationalId)[0]?.id ?? '',
+  const [selectedCardId, setSelectedCardId] = useState<string>(
+    () => readSavedCards(session.nationalId)[0]?.id ?? '',
   );
   const [showAddCardModal, setShowAddCardModal] = useState(false);
   const [cardHolder, setCardHolder] = useState('');
@@ -201,10 +262,11 @@ export function DashboardPage({
   );
 
   const [fieldErrors, setFieldErrors] = useState<{
-    firstName?: string;
-    lastName?: string;
     username?: string;
     email?: string;
+    street?: string;
+    city?: string;
+    governorate?: string;
     phone?: string;
     form?: string;
   }>({});
@@ -228,6 +290,10 @@ export function DashboardPage({
   const [pwdMsg, setPwdMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshPatientData = useCallback(() => {
+    setPatientReloadTick((t) => t + 1);
+  }, []);
 
   const openEditModal = () => {
     setFirstName(profile.firstName ?? '');
@@ -254,27 +320,36 @@ export function DashboardPage({
     await onUploadAvatar(file);
   };
 
+  const handleSwitchMode = async () => {
+    if (switchingMode) return;
+    setSwitchingMode(true);
+    setModeSwitchErr(null);
+    const targetMode = isPatient ? 'Employee' : 'Patient';
+    const result = await switchAccountMode(targetMode);
+    setSwitchingMode(false);
+    if (!result.ok) {
+      setModeSwitchErr(result.message);
+    }
+  };
+
   useEffect(() => {
     const controller = new AbortController();
-    const headers = {
-      Accept: 'application/json',
-      Authorization: `Bearer ${session.accessToken}`,
-    };
 
     void (async () => {
       try {
         const profileEndpoint = isPatient
           ? '/api/v1/patient/profile/contact'
-          : isDoctor
+          : isDoctorOnly
             ? '/api/v1/doctor/profile'
             : '/api/v1/profile/me';
 
-        const profileRes = await fetch(profileEndpoint, {
-          headers,
-          signal: controller.signal,
-        });
+        const profileRes = await fetchWithAuth(
+          profileEndpoint,
+          { signal: controller.signal },
+          session.accessToken,
+        );
         if (profileRes.ok && !controller.signal.aborted) {
-          const p = (await profileRes.json()) as ContactProfile;
+          const p = unwrapApiData<ContactProfile>(await profileRes.json());
           setProfile(p);
           writeCachedProfile(session.nationalId, p);
           setFirstName(p.firstName ?? '');
@@ -288,14 +363,18 @@ export function DashboardPage({
         }
 
         if (isPatient) {
-          const [apRes, rxRes, invRes, alRes, docRes] = await Promise.all([
-            fetch('/api/v1/patient/appointments', { headers, signal: controller.signal }),
-            fetch('/api/v1/patient/prescriptions', { headers, signal: controller.signal }),
-            fetch('/api/v1/patient/invoices', { headers, signal: controller.signal }),
-            fetch('/api/v1/patient/alerts', { headers, signal: controller.signal }),
+          const [apRes, recRes, labRes, rxRes, invRes, alRes, docRes] = await Promise.all([
+            fetchWithAuth('/api/v1/patient/appointments', { signal: controller.signal }, session.accessToken),
+            fetchWithAuth('/api/v1/patient/medical-records', { signal: controller.signal }, session.accessToken),
+            fetchWithAuth('/api/v1/patient/test-orders', { signal: controller.signal }, session.accessToken),
+            fetchWithAuth('/api/v1/patient/prescriptions', { signal: controller.signal }, session.accessToken),
+            fetchWithAuth('/api/v1/patient/invoices', { signal: controller.signal }, session.accessToken),
+            fetchWithAuth('/api/v1/patient/alerts', { signal: controller.signal }, session.accessToken),
             fetch('/api/v1/public/doctors', { signal: controller.signal }),
           ]);
           const ap = apRes.ok ? ((await apRes.json()) as Array<Record<string, unknown>>) : [];
+          const rec = recRes.ok ? ((await recRes.json()) as Array<Record<string, unknown>>) : [];
+          const lab = labRes.ok ? ((await labRes.json()) as Array<Record<string, unknown>>) : [];
           const rx = rxRes.ok ? ((await rxRes.json()) as Array<Record<string, unknown>>) : [];
           const inv = invRes.ok ? ((await invRes.json()) as Array<Record<string, unknown>>) : [];
           const al = alRes.ok ? ((await alRes.json()) as Array<Record<string, unknown>>) : [];
@@ -304,40 +383,13 @@ export function DashboardPage({
           if (!controller.signal.aborted) {
             setPatientSummary({
               appointments: Array.isArray(ap) ? ap : [],
+              records: Array.isArray(rec) ? rec : [],
+              labs: Array.isArray(lab) ? lab : [],
               prescriptions: Array.isArray(rx) ? rx : [],
               invoices: Array.isArray(inv) ? inv : [],
               alerts: Array.isArray(al) ? al : [],
             });
             setPublicDoctors(Array.isArray(docs) ? docs : []);
-          }
-        } else if (isDoctor) {
-          const [apRes, alRes] = await Promise.all([
-            fetch('/api/v1/doctor/appointments', { headers, signal: controller.signal }),
-            fetch('/api/v1/doctor/alerts', { headers, signal: controller.signal }),
-          ]);
-          const ap = apRes.ok ? ((await apRes.json()) as unknown[]) : [];
-          const al = alRes.ok ? ((await alRes.json()) as unknown[]) : [];
-          if (!controller.signal.aborted) {
-            setDoctorSummary({
-              appointmentsCount: Array.isArray(ap) ? ap.length : 0,
-              alertsCount: Array.isArray(al) ? al.length : 0,
-            });
-          }
-        } else if (isStaff) {
-          const [apRes, tstRes] = await Promise.all([
-            fetch('/api/v1/staff/appointments', { headers, signal: controller.signal }),
-            fetch('/api/v1/staff/test-orders/pending', {
-              headers,
-              signal: controller.signal,
-            }),
-          ]);
-          const ap = apRes.ok ? ((await apRes.json()) as { items?: unknown[] }) : {};
-          const tst = tstRes.ok ? ((await tstRes.json()) as unknown[]) : [];
-          if (!controller.signal.aborted) {
-            setStaffSummary({
-              appointmentsCount: Array.isArray(ap.items) ? ap.items.length : 0,
-              pendingTestsCount: Array.isArray(tst) ? tst.length : 0,
-            });
           }
         }
       } catch {
@@ -350,7 +402,7 @@ export function DashboardPage({
     })();
 
     return () => controller.abort();
-  }, [isAdmin, isDoctor, isPatient, isStaff, session.accessToken, session.nationalId]);
+  }, [isDoctorOnly, isPatient, patientReloadTick, session.accessToken, session.nationalId]);
 
   const openDoctorFromAppointment = (appt: Record<string, unknown>) => {
     const docId = String(appt.doctorNationalId ?? '');
@@ -376,6 +428,29 @@ export function DashboardPage({
     );
   };
 
+  const handleCancelPatientAppointment = async (appointmentId: number) => {
+    if (cancellingAppt) return;
+    setCancellingAppt(true);
+    setApptActionErr(null);
+    try {
+      const res = await fetchWithAuth(
+        `/api/v1/patient/appointments/${appointmentId}/cancel`,
+        { method: 'PATCH' },
+        session.accessToken,
+      );
+      if (res.ok) {
+        setSelectedAppointment(null);
+        refreshPatientData();
+      } else {
+        setApptActionErr(await extractApiError(res, 'Unable to cancel appointment.'));
+      }
+    } catch {
+      setApptActionErr('Connection interrupted. Please try again.');
+    } finally {
+      setCancellingAppt(false);
+    }
+  };
+
   const openInvoiceDetail = async (inv: Record<string, unknown>) => {
     setInvoicePayMsg(null);
     setInvoicePayErr(null);
@@ -384,14 +459,13 @@ export function DashboardPage({
     const invId = inv.invoiceId;
     if (!invId) return;
     try {
-      const res = await fetch(`/api/v1/patient/invoices/${String(invId)}`, {
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${session.accessToken}`,
-        },
-      });
+      const res = await fetchWithAuth(
+        `/api/v1/patient/invoices/${encodeURIComponent(String(invId))}`,
+        {},
+        session.accessToken,
+      );
       if (res.ok) {
-        const detailed = (await res.json()) as Record<string, unknown>;
+        const detailed = unwrapApiData<Record<string, unknown>>(await res.json());
         setSelectedInvoice(detailed);
       }
     } catch {
@@ -412,20 +486,17 @@ export function DashboardPage({
     setInvoicePayErr(null);
 
     try {
-      const res = await fetch(
-        `/api/v1/patient/invoices/${String(selectedInvoice.invoiceId)}/pay`,
+      const res = await fetchWithAuth(
+        `/api/v1/patient/invoices/${encodeURIComponent(String(selectedInvoice.invoiceId))}/pay`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Bearer ${session.accessToken}`,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ paymentMethod: 'Card' }),
         },
+        session.accessToken,
       );
       if (res.ok) {
-        const updated = (await res.json()) as Record<string, unknown>;
+        const updated = unwrapApiData<Record<string, unknown>>(await res.json());
         setSelectedInvoice(updated);
         setPatientSummary((prev) =>
           prev
@@ -439,8 +510,7 @@ export function DashboardPage({
         );
         setInvoicePayMsg(`Paid with ${chosenCard.brand} •••• ${chosenCard.last4}.`);
       } else {
-        const err = (await res.json().catch(() => ({}))) as { message?: string };
-        setInvoicePayErr(err.message || 'Unable to process payment.');
+        setInvoicePayErr(await extractApiError(res, 'Unable to process payment.'));
       }
     } catch {
       setInvoicePayErr('Connection interrupted. Please try again.');
@@ -509,30 +579,43 @@ export function DashboardPage({
     if (profileSaving) return;
     setProfileMsg(null);
     const nextErrors: {
-      firstName?: string;
-      lastName?: string;
       username?: string;
       email?: string;
+      street?: string;
+      city?: string;
+      governorate?: string;
       phone?: string;
       form?: string;
     } = {};
 
-    if (!firstName.trim()) {
-      nextErrors.firstName = 'First name is required';
-    }
-    if (!lastName.trim()) {
-      nextErrors.lastName = 'Last name is required';
+    const trimmedEmail = email.trim();
+    if (isDoctorOnly && !trimmedEmail) {
+      nextErrors.email = 'Email is required';
+    } else if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Enter a valid email address';
     }
 
     const rawUsername = username.trim();
     const cleanedUsername = rawUsername.replace(/^@/, '');
-    if (!rawUsername) {
-      nextErrors.username = 'Username is required';
-    } else if (!rawUsername.startsWith('@')) {
-      nextErrors.username = 'Username must start with @';
-    } else if (!/^[A-Za-z0-9_.]{3,30}$/.test(cleanedUsername)) {
-      nextErrors.username = '3–30 characters: letters, numbers, _ or .';
+    if (useProfileMeEndpoint && rawUsername) {
+      if (!rawUsername.startsWith('@')) {
+        nextErrors.username = 'Username must start with @';
+      } else if (!/^[A-Za-z0-9_.]{3,30}$/.test(cleanedUsername)) {
+        nextErrors.username = '3–30 characters: letters, numbers, _ or .';
+      }
     }
+
+    const trimmedStreet = street.trim();
+    const trimmedCity = city.trim();
+    const trimmedGov = governorate.trim();
+    if (isDoctorOnly && !trimmedStreet) nextErrors.street = 'Street address is required';
+    else if (trimmedStreet.length > 150) nextErrors.street = 'Maximum 150 characters';
+
+    if (isDoctorOnly && !trimmedCity) nextErrors.city = 'City is required';
+    else if (trimmedCity.length > 80) nextErrors.city = 'Maximum 80 characters';
+
+    if (isDoctorOnly && !trimmedGov) nextErrors.governorate = 'Governorate is required';
+    else if (trimmedGov.length > 40) nextErrors.governorate = 'Maximum 40 characters';
 
     const rawPhones = phonesText
       .split(',')
@@ -546,12 +629,7 @@ export function DashboardPage({
       }
     }
 
-    if (
-      nextErrors.firstName ||
-      nextErrors.lastName ||
-      nextErrors.username ||
-      nextErrors.phone
-    ) {
+    if (Object.values(nextErrors).some(Boolean)) {
       setFieldErrors(nextErrors);
       return;
     }
@@ -561,65 +639,73 @@ export function DashboardPage({
 
     const endpoint = isPatient
       ? '/api/v1/patient/profile/contact'
-      : isDoctor
+      : isDoctorOnly
         ? '/api/v1/doctor/profile/contact'
         : '/api/v1/profile/me/contact';
 
-    try {
-      const res = await fetch(endpoint, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${session.accessToken}`,
-        },
-        body: JSON.stringify({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          username: cleanedUsername,
-          email: email.trim(),
-          street: street.trim(),
-          city: city.trim(),
-          governorate: governorate.trim(),
+    const payload: Record<string, unknown> = isDoctorOnly
+      ? {
+          email: trimmedEmail,
+          street: trimmedStreet,
+          city: trimmedCity,
+          governorate: trimmedGov,
           phoneNumbers: rawPhones,
-        }),
-      });
-
-      if (res.ok) {
-        const updated: ContactProfile = {
-          ...profile,
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          fullName: `${firstName.trim()} ${lastName.trim()}`.trim(),
-          username: cleanedUsername,
-          email: email.trim(),
-          street: street.trim(),
-          city: city.trim(),
-          governorate: governorate.trim(),
+        }
+      : {
+          ...(trimmedEmail ? { email: trimmedEmail } : {}),
+          ...(useProfileMeEndpoint && cleanedUsername ? { username: cleanedUsername } : {}),
+          ...(trimmedStreet ? { street: trimmedStreet } : {}),
+          ...(trimmedCity ? { city: trimmedCity } : {}),
+          ...(trimmedGov ? { governorate: trimmedGov } : {}),
           phoneNumbers: rawPhones,
         };
+
+    try {
+      const res = await fetchWithAuth(
+        endpoint,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        session.accessToken,
+      );
+
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        const returnedProfile =
+          body && typeof body === 'object' && ('nationalId' in body || 'email' in body)
+            ? unwrapApiData<ContactProfile>(body)
+            : null;
+
+        const updated: ContactProfile = returnedProfile
+          ? { ...profile, ...returnedProfile }
+          : {
+              ...profile,
+              ...(trimmedEmail ? { email: trimmedEmail } : {}),
+              ...(useProfileMeEndpoint && cleanedUsername ? { username: cleanedUsername } : {}),
+              ...(trimmedStreet ? { street: trimmedStreet } : {}),
+              ...(trimmedCity ? { city: trimmedCity } : {}),
+              ...(trimmedGov ? { governorate: trimmedGov } : {}),
+              phoneNumbers: rawPhones,
+            };
+
         setProfile(updated);
         writeCachedProfile(session.nationalId, updated);
         setProfileMsg('Profile saved.');
         return;
       }
 
-      const err = (await res.json().catch(() => ({}))) as {
-        message?: string;
-        detail?: string;
-      };
-      const msg = (err.message || err.detail || '').toLowerCase();
-      if (res.status === 409 || msg.includes('username') || msg.includes('email')) {
+      const errorText = await extractApiError(res, 'Unable to update profile.');
+      const lower = errorText.toLowerCase();
+      if (res.status === 409 || lower.includes('username') || lower.includes('email')) {
         setFieldErrors({
-          username: msg.includes('username') ? 'Username already taken' : undefined,
-          email: msg.includes('email') ? 'Email already in use' : undefined,
-          form:
-            !msg.includes('username') && !msg.includes('email')
-              ? err.message || 'Conflict updating profile'
-              : undefined,
+          username: lower.includes('username') ? errorText : undefined,
+          email: lower.includes('email') ? errorText : undefined,
+          form: !lower.includes('username') && !lower.includes('email') ? errorText : undefined,
         });
       } else {
-        setFieldErrors({ form: err.message || 'Unable to update profile.' });
+        setFieldErrors({ form: errorText });
       }
     } catch {
       setFieldErrors({ form: 'Connection interrupted. Please try again.' });
@@ -647,9 +733,11 @@ export function DashboardPage({
     if (!currentPassword) {
       nextErrs.current = 'Current password is required';
     }
-    if (!rulesMet || !matchMet) {
-      nextErrs.next = !rulesMet ? 'Complete all password requirements below' : 'Passwords do not match';
-      nextErrs.confirm = !matchMet ? 'Passwords do not match' : 'Complete all password requirements below';
+    if (!rulesMet) {
+      nextErrs.next = 'Complete all password requirements below';
+    }
+    if (!matchMet) {
+      nextErrs.confirm = 'Passwords do not match';
     }
 
     if (nextErrs.current || nextErrs.next || nextErrs.confirm) {
@@ -662,26 +750,26 @@ export function DashboardPage({
 
     const endpoint = isPatient
       ? '/api/v1/patient/profile/change-password'
-      : isDoctor
+      : isDoctorOnly
         ? '/api/v1/doctor/profile/password'
         : '/api/v1/profile/me/password';
 
     const method = isPatient ? 'POST' : 'PUT';
 
     try {
-      const res = await fetch(endpoint, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${session.accessToken}`,
+      const res = await fetchWithAuth(
+        endpoint,
+        {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            currentPassword,
+            newPassword,
+            confirmNewPassword: confirmPassword,
+          }),
         },
-        body: JSON.stringify({
-          currentPassword,
-          newPassword,
-          confirmNewPassword: confirmPassword,
-        }),
-      });
+        session.accessToken,
+      );
       if (res.ok) {
         setPwdMsg('Password updated.');
         setCurrentPassword('');
@@ -690,12 +778,12 @@ export function DashboardPage({
         setPwdSubmitted(false);
         setShowPasswordForm(false);
       } else {
-        const err = (await res.json().catch(() => ({}))) as { message?: string };
-        setPwdErrors({
-          current: err.message || 'Current password is incorrect',
-          next: ' ',
-          confirm: ' ',
-        });
+        const message = await extractApiError(res, 'Current password is incorrect');
+        if (message.toLowerCase().includes('current')) {
+          setPwdErrors({ current: message });
+        } else {
+          setPwdErrors({ form: message });
+        }
       }
     } catch {
       setPwdErrors({ form: 'Connection interrupted. Please try again.' });
@@ -707,11 +795,23 @@ export function DashboardPage({
   const displayName =
     profile.fullName ||
     [profile.firstName, profile.lastName].filter(Boolean).join(' ') ||
-    (isPatient ? 'Patient' : isAdmin ? 'Administrator' : isDoctor ? 'Doctor' : 'Staff');
+    (isPatient
+      ? 'Patient'
+      : hasAdminRole
+        ? 'Administrator'
+        : hasDoctorRole
+          ? 'Doctor'
+          : 'Staff');
 
   const displaySubtitle =
     profile.email ||
-    (profile.username ? `@${profile.username.replace(/^@/, '')}` : 'patient@example.com');
+    (profile.username ? `@${profile.username.replace(/^@/, '')}` : session.nationalId || '');
+
+  const workspaceLabels: Record<EmployeeWorkspaceId, string> = {
+    admin: 'Admin Workspace',
+    doctor: 'Doctor Workspace',
+    staff: 'Staff Workspace',
+  };
 
   return (
     <section data-testid="dashboard-page" className="mx-auto max-w-5xl space-y-8 py-4">
@@ -719,7 +819,7 @@ export function DashboardPage({
         <div className="flex items-center gap-4">
           <div className="group relative h-16 w-16 shrink-0">
             <img
-              src={avatarUrl ?? (isDoctor ? '/default-doctor.svg' : '/default-user.svg')}
+              src={avatarUrl ?? (hasDoctorRole ? '/default-doctor.svg' : '/default-user.svg')}
               alt="Profile avatar"
               className="h-16 w-16 rounded-full border border-[var(--border-subtle)] object-cover shadow-xs"
             />
@@ -781,7 +881,7 @@ export function DashboardPage({
           </div>
 
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold text-[var(--ink-primary)]">{displayName}</h1>
               <button
                 type="button"
@@ -808,6 +908,18 @@ export function DashboardPage({
           )}
           <button
             type="button"
+            disabled={switchingMode}
+            onClick={() => void handleSwitchMode()}
+            className="inline-flex min-h-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:border-[var(--border-strong)] disabled:opacity-60"
+          >
+            {switchingMode
+              ? 'Switching…'
+              : isPatient
+                ? 'Switch to Employee Mode'
+                : 'Switch to Patient Mode'}
+          </button>
+          <button
+            type="button"
             onClick={onSignOut}
             className="inline-flex min-h-10 items-center justify-center rounded-full border border-[var(--border-strong)] px-5 text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
           >
@@ -825,65 +937,79 @@ export function DashboardPage({
         </p>
       )}
 
-      {isAdmin && <AdminWorkspace accessToken={session.accessToken} />}
+      {modeSwitchErr && (
+        <p
+          role="alert"
+          className="rounded-xl border border-[var(--status-error)] bg-[var(--status-error-surface)] px-4 py-2.5 text-xs font-medium text-[var(--status-error)]"
+        >
+          {modeSwitchErr}
+        </p>
+      )}
 
-      {isDoctor && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-            <p className="text-xs font-medium text-[var(--ink-muted)]">
-              Scheduled Appointments
-            </p>
-            <p className="tabular-nums mt-2 text-3xl font-bold text-[var(--ink-primary)]">
-              {loading
-                ? '…'
-                : formatSafeStat(doctorSummary?.appointmentsCount, 'integer').display}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-            <p className="text-xs font-medium text-[var(--ink-muted)]">Clinical Alerts</p>
-            <p className="tabular-nums mt-2 text-3xl font-bold text-[var(--ink-primary)]">
-              {loading
-                ? '…'
-                : formatSafeStat(doctorSummary?.alertsCount, 'integer').display}
-            </p>
-          </div>
+      {!isPatient && availableWorkspaces.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Employee role workspaces"
+          className="flex flex-wrap gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1.5"
+        >
+          {availableWorkspaces.map((ws) => (
+            <button
+              key={ws}
+              type="button"
+              role="tab"
+              aria-selected={effectiveWorkspace === ws}
+              onClick={() => setSelectedWorkspace(ws)}
+              className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                effectiveWorkspace === ws
+                  ? 'bg-[var(--surface-card)] text-[var(--brand-primary)] shadow-xs'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              {workspaceLabels[ws]}
+            </button>
+          ))}
         </div>
       )}
 
-      {isStaff && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-            <p className="text-xs font-medium text-[var(--ink-muted)]">
-              Outpatient Appointments
-            </p>
-            <p className="tabular-nums mt-2 text-3xl font-bold text-[var(--ink-primary)]">
-              {loading
-                ? '…'
-                : formatSafeStat(staffSummary?.appointmentsCount, 'integer').display}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-            <p className="text-xs font-medium text-[var(--ink-muted)]">
-              Pending Lab Orders
-            </p>
-            <p className="tabular-nums mt-2 text-3xl font-bold text-[var(--ink-primary)]">
-              {loading
-                ? '…'
-                : formatSafeStat(staffSummary?.pendingTestsCount, 'integer').display}
-            </p>
-          </div>
-        </div>
+      {!isPatient && effectiveWorkspace && (
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-sm text-[var(--ink-muted)]">
+              Loading workspace…
+            </div>
+          }
+        >
+          {effectiveWorkspace === 'admin' && (
+            <AdminWorkspace accessToken={session.accessToken} />
+          )}
+          {effectiveWorkspace === 'doctor' && (
+            <DoctorWorkspace accessToken={session.accessToken} />
+          )}
+          {effectiveWorkspace === 'staff' && (
+            <StaffWorkspace accessToken={session.accessToken} />
+          )}
+        </Suspense>
       )}
 
       {isPatient && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {(
               [
                 {
                   id: 'appointments',
                   label: 'Appointments',
                   val: patientSummary?.appointments.length,
+                },
+                {
+                  id: 'records',
+                  label: 'Medical Records',
+                  val: patientSummary?.records.length,
+                },
+                {
+                  id: 'labs',
+                  label: 'Lab Results',
+                  val: patientSummary?.labs.length,
                 },
                 {
                   id: 'prescriptions',
@@ -908,16 +1034,14 @@ export function DashboardPage({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-2xl border p-5 text-left shadow-[var(--shadow-card)] transition-all hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] ${
+                  className={`rounded-2xl border p-4 text-left shadow-[var(--shadow-card)] transition-all hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] ${
                     active
                       ? 'border-[var(--brand-primary)] bg-[var(--surface-tint)]'
                       : 'border-[var(--border-subtle)] bg-[var(--surface-card)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <p className="text-xs font-semibold text-[var(--ink-muted)]">
-                    {tab.label}
-                  </p>
-                  <p className="tabular-nums mt-2 text-3xl font-bold text-[var(--ink-primary)]">
+                  <p className="text-xs font-semibold text-[var(--ink-muted)]">{tab.label}</p>
+                  <p className="tabular-nums mt-2 text-2xl font-bold text-[var(--ink-primary)]">
                     {loading ? '…' : formatSafeStat(tab.val, 'integer').display}
                   </p>
                 </button>
@@ -927,9 +1051,7 @@ export function DashboardPage({
 
           {activeTab === 'appointments' && (
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-card)]">
-              <h2 className="text-base font-bold text-[var(--ink-primary)]">
-                Appointments
-              </h2>
+              <h2 className="text-base font-bold text-[var(--ink-primary)]">Appointments</h2>
               {!patientSummary?.appointments.length ? (
                 <p className="mt-3 text-sm text-[var(--ink-muted)]">
                   No appointments scheduled yet.
@@ -940,7 +1062,10 @@ export function DashboardPage({
                     <li key={String(appt.appointmentId ?? idx)}>
                       <button
                         type="button"
-                        onClick={() => setSelectedAppointment(appt)}
+                        onClick={() => {
+                          setApptActionErr(null);
+                          setSelectedAppointment(appt);
+                        }}
                         className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 text-left text-sm transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]/50"
                       >
                         <div>
@@ -957,7 +1082,7 @@ export function DashboardPage({
                             {String(appt.appointmentTime ?? '').slice(0, 5)}
                           </p>
                           <span className="text-xs font-semibold text-[var(--brand-primary)]">
-                            {String(appt.status ?? 'Scheduled')} →
+                            {getAppointmentStatus(appt)} →
                           </span>
                         </div>
                       </button>
@@ -968,17 +1093,98 @@ export function DashboardPage({
             </div>
           )}
 
-          {activeTab === 'prescriptions' && (
+          {activeTab === 'records' && (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-card)]">
+              <h2 className="text-base font-bold text-[var(--ink-primary)]">Medical Records</h2>
+              {!patientSummary?.records.length ? (
+                <p className="mt-3 text-sm text-[var(--ink-muted)]">No medical records found.</p>
+              ) : (
+                <ul className="mt-4 space-y-3">
+                  {patientSummary.records.map((rec, idx) => (
+                    <li
+                      key={String(rec.recordId ?? idx)}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 text-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-[var(--ink-primary)]">
+                          {String(rec.diagnosis ?? 'Clinical Visit')}
+                        </p>
+                        <span className="tabular-nums text-xs text-[var(--ink-muted)]">
+                          {String(rec.recordDate ?? '').slice(0, 10)}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                        Dr. {String(rec.attendingDoctorName ?? 'Specialist')}
+                        {rec.attendingDoctorSpecialization
+                          ? ` · ${String(rec.attendingDoctorSpecialization)}`
+                          : ''}
+                      </p>
+                      {Array.isArray(rec.symptoms) && rec.symptoms.length > 0 && (
+                        <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                          Symptoms: {(rec.symptoms as string[]).join(', ')}
+                        </p>
+                      )}
+                      {rec.notes != null && String(rec.notes).trim() !== '' && (
+                        <p className="mt-1.5 text-xs text-[var(--ink-primary)]">
+                          {String(rec.notes)}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'labs' && (
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-card)]">
               <h2 className="text-base font-bold text-[var(--ink-primary)]">
-                Prescriptions
+                Diagnostic Lab Results
               </h2>
+              {!patientSummary?.labs.length ? (
+                <p className="mt-3 text-sm text-[var(--ink-muted)]">No lab orders found.</p>
+              ) : (
+                <ul className="mt-4 space-y-2.5">
+                  {patientSummary.labs.map((lab, idx) => (
+                    <li
+                      key={`${String(lab.recordId ?? '')}-${String(lab.orderNo ?? idx)}`}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 text-sm"
+                    >
+                      <div>
+                        <p className="font-semibold text-[var(--ink-primary)]">
+                          {String(lab.testName ?? 'Diagnostic Test')}
+                        </p>
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          {String(lab.category ?? '')} · Ordered by{' '}
+                          {String(lab.orderingDoctorName ?? 'Doctor')} · Normal:{' '}
+                          {String(lab.normalRange ?? '—')}
+                        </p>
+                        {lab.resultValue != null && String(lab.resultValue).trim() !== '' && (
+                          <p className="mt-1 text-xs font-semibold text-[var(--ink-primary)]">
+                            Result: {String(lab.resultValue)}
+                            {lab.resultNotes ? ` — ${String(lab.resultNotes)}` : ''}
+                          </p>
+                        )}
+                      </div>
+                      <span className="text-xs font-semibold text-[var(--brand-primary)]">
+                        {String(lab.orderStatus ?? 'Pending')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'prescriptions' && (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-card)]">
+              <h2 className="text-base font-bold text-[var(--ink-primary)]">Prescriptions</h2>
               {!patientSummary?.prescriptions.length ? (
                 <p className="mt-3 text-sm text-[var(--ink-muted)]">No prescriptions found.</p>
               ) : (
                 <ul className="mt-4 space-y-2.5">
                   {patientSummary.prescriptions.map((rx, idx) => (
-                    <li key={idx}>
+                    <li key={String(rx.prescriptionNo ?? idx)}>
                       <button
                         type="button"
                         onClick={() => setSelectedPrescription(rx)}
@@ -1022,7 +1228,7 @@ export function DashboardPage({
                             Invoice #{String(inv.invoiceId ?? idx + 1)}
                           </p>
                           <p className="text-xs text-[var(--ink-muted)]">
-                            {String(inv.issueDate ?? '')}
+                            {String(inv.issueDate ?? '').slice(0, 10)}
                           </p>
                         </div>
                         <span className="tabular-nums text-xs font-semibold text-[var(--brand-primary)]">
@@ -1039,18 +1245,14 @@ export function DashboardPage({
 
           {activeTab === 'alerts' && (
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-card)]">
-              <h2 className="text-base font-bold text-[var(--ink-primary)]">
-                Health Alerts
-              </h2>
+              <h2 className="text-base font-bold text-[var(--ink-primary)]">Health Alerts</h2>
               {!patientSummary?.alerts.length ? (
-                <p className="mt-3 text-sm text-[var(--ink-muted)]">
-                  No active health alerts.
-                </p>
+                <p className="mt-3 text-sm text-[var(--ink-muted)]">No active health alerts.</p>
               ) : (
                 <ul className="mt-4 space-y-2.5">
                   {patientSummary.alerts.map((al, idx) => (
                     <li
-                      key={idx}
+                      key={String(al.alertId ?? idx)}
                       className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 text-sm shadow-xs"
                     >
                       <p className="font-semibold text-[var(--ink-primary)]">
@@ -1058,6 +1260,8 @@ export function DashboardPage({
                       </p>
                       <p className="text-xs text-[var(--ink-muted)]">
                         {String(al.alertStatus ?? '')}
+                        {al.heartRateBpm != null ? ` · HR: ${String(al.heartRateBpm)} bpm` : ''}
+                        {al.spO2Percentage != null ? ` · SpO2: ${String(al.spO2Percentage)}%` : ''}
                       </p>
                     </li>
                   ))}
@@ -1068,7 +1272,7 @@ export function DashboardPage({
         </div>
       )}
 
-      {/* Appointment Detail Modal (clickable doctor opens DoctorProfileModal) */}
+      {/* Appointment Detail Modal */}
       {selectedAppointment && (
         <div
           role="dialog"
@@ -1100,15 +1304,21 @@ export function DashboardPage({
               onClick={() => openDoctorFromAppointment(selectedAppointment)}
               className="mt-4 flex w-full items-center gap-3 rounded-xl border border-transparent bg-[var(--surface-subtle)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-tint)]/60"
             >
-              <img
-                src="/default-doctor.svg"
-                alt={String(selectedAppointment.doctorName ?? 'Doctor')}
-                className="h-12 w-12 rounded-full border border-[var(--border-subtle)] object-cover"
+              <AppointmentDoctorAvatar
+                doctorNationalId={String(selectedAppointment.doctorNationalId ?? '')}
+                doctorName={String(selectedAppointment.doctorName ?? 'Doctor')}
+                publicDoctors={publicDoctors}
+                session={session}
               />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold text-[var(--ink-primary)]">
                   {String(selectedAppointment.doctorName ?? 'Specialist')}
                 </p>
+                {selectedAppointment.specialization != null && (
+                  <p className="truncate text-xs text-[var(--ink-muted)]">
+                    {String(selectedAppointment.specialization)}
+                  </p>
+                )}
               </div>
             </button>
 
@@ -1128,7 +1338,7 @@ export function DashboardPage({
               <div>
                 <dt className="text-xs text-[var(--ink-muted)]">Status</dt>
                 <dd className="font-semibold text-[var(--brand-primary)]">
-                  {String(selectedAppointment.status ?? 'Scheduled')}
+                  {getAppointmentStatus(selectedAppointment)}
                 </dd>
               </div>
               <div className="col-span-2">
@@ -1138,6 +1348,30 @@ export function DashboardPage({
                 </dd>
               </div>
             </dl>
+
+            {apptActionErr && (
+              <p role="alert" className="mt-3 text-xs font-semibold text-[var(--status-error)]">
+                {apptActionErr}
+              </p>
+            )}
+
+            {selectedAppointment.appointmentId != null &&
+              ['scheduled', 'checked-in'].includes(
+                getAppointmentStatus(selectedAppointment).toLowerCase(),
+              ) && (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={cancellingAppt}
+                    onClick={() =>
+                      void handleCancelPatientAppointment(Number(selectedAppointment.appointmentId))
+                    }
+                    className="inline-flex min-h-9 items-center justify-center rounded-full border border-[var(--status-error)] px-4 text-xs font-semibold text-[var(--status-error)] hover:bg-[var(--status-error-surface)] disabled:opacity-60"
+                  >
+                    {cancellingAppt ? 'Cancelling…' : 'Cancel Appointment'}
+                  </button>
+                </div>
+              )}
           </div>
         </div>
       )}
@@ -1194,11 +1428,14 @@ export function DashboardPage({
                   {String(selectedPrescription.rxStatus ?? 'Active')}
                 </dd>
               </div>
-              {selectedPrescription.doctorName != null && (
+              {(selectedPrescription.prescribingDoctorName ?? selectedPrescription.doctorName) !=
+                null && (
                 <div>
                   <dt className="text-xs text-[var(--ink-muted)]">Prescribed by</dt>
                   <dd className="font-semibold">
-                    {String(selectedPrescription.doctorName)}
+                    {String(
+                      selectedPrescription.prescribingDoctorName ?? selectedPrescription.doctorName,
+                    )}
                   </dd>
                 </div>
               )}
@@ -1267,32 +1504,34 @@ export function DashboardPage({
               </div>
             </dl>
 
-            {Array.isArray(selectedInvoice.lineItems) &&
-              selectedInvoice.lineItems.length > 0 && (
-                <div className="mt-4">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                    Line Items
-                  </h3>
-                  <ul className="mt-2 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] px-3 text-sm">
-                    {(selectedInvoice.lineItems as Array<Record<string, unknown>>).map(
-                      (item, idx) => (
-                        <li key={idx} className="flex justify-between py-2">
-                          <span>
-                            {String(item.description ?? item.itemName ?? 'Service')} ×{' '}
-                            {String(item.quantity ?? 1)}
-                          </span>
-                          <span className="tabular-nums font-semibold">
-                            {String(item.unitPrice ?? 0)} EGP
-                          </span>
-                        </li>
-                      ),
-                    )}
-                  </ul>
-                </div>
-              )}
+            {Array.isArray(selectedInvoice.lineItems) && selectedInvoice.lineItems.length > 0 && (
+              <div className="mt-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                  Line Items
+                </h3>
+                <ul className="mt-2 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] px-3 text-sm">
+                  {(selectedInvoice.lineItems as Array<Record<string, unknown>>).map(
+                    (item, idx) => (
+                      <li key={idx} className="flex justify-between py-2">
+                        <span>
+                          {String(item.description ?? item.itemName ?? 'Service')} ×{' '}
+                          {String(item.quantity ?? 1)}
+                        </span>
+                        <span className="tabular-nums font-semibold">
+                          {String(item.lineTotal ?? item.unitPrice ?? 0)} EGP
+                        </span>
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </div>
+            )}
 
             {invoicePayMsg && (
-              <p role="status" className="mt-4 text-xs font-semibold text-[var(--status-success-ink)]">
+              <p
+                role="status"
+                className="mt-4 text-xs font-semibold text-[var(--status-success-ink)]"
+              >
                 {invoicePayMsg}
               </p>
             )}
@@ -1302,68 +1541,69 @@ export function DashboardPage({
               </p>
             )}
 
-            {String(selectedInvoice.invoiceStatus ?? '').toLowerCase() !== 'paid' &&
-              String(selectedInvoice.invoiceStatus ?? '').toLowerCase() !== 'cancelled' && (
-                <form
-                  onSubmit={(e) => void handlePayInvoice(e)}
-                  className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-4"
-                >
-                  {savedCards.length === 0 ? (
-                    <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4 text-center">
-                      <p className="text-xs font-medium text-[var(--ink-muted)]">
-                        No credit card saved on your account.
-                      </p>
+            {!['paid', 'settled', 'cancelled'].includes(
+              String(selectedInvoice.invoiceStatus ?? '').toLowerCase(),
+            ) && (
+              <form
+                onSubmit={(e) => void handlePayInvoice(e)}
+                className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-4"
+              >
+                {savedCards.length === 0 ? (
+                  <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4 text-center">
+                    <p className="text-xs font-medium text-[var(--ink-muted)]">
+                      No credit card saved on your account.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCardErrors({});
+                        setShowAddCardModal(true);
+                      }}
+                      className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-5 text-sm font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
+                    >
+                      Add Payment Method
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="pay-card-select" className="text-xs font-medium">
+                        Select card
+                      </label>
                       <button
                         type="button"
                         onClick={() => {
                           setCardErrors({});
                           setShowAddCardModal(true);
                         }}
-                        className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-5 text-sm font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
+                        className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
                       >
-                        Add Payment Method
+                        + Add new card
                       </button>
                     </div>
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="pay-card-select" className="text-xs font-medium">
-                          Select card
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCardErrors({});
-                            setShowAddCardModal(true);
-                          }}
-                          className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
-                        >
-                          + Add new card
-                        </button>
-                      </div>
-                      <select
-                        id="pay-card-select"
-                        value={selectedCardId}
-                        onChange={(e) => setSelectedCardId(e.target.value)}
-                        className="field-input"
-                      >
-                        {savedCards.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.brand} •••• {c.last4} (Exp {c.expiry})
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="submit"
-                        disabled={payingInvoice}
-                        className="inline-flex min-h-10 w-full items-center justify-center rounded-full bg-[var(--brand-solid)] px-5 text-sm font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)] disabled:opacity-60"
-                      >
-                        {payingInvoice ? 'Processing…' : 'Pay Invoice'}
-                      </button>
-                    </>
-                  )}
-                </form>
-              )}
+                    <select
+                      id="pay-card-select"
+                      value={selectedCardId}
+                      onChange={(e) => setSelectedCardId(e.target.value)}
+                      className="field-input"
+                    >
+                      {savedCards.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.brand} •••• {c.last4} (Exp {c.expiry})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={payingInvoice}
+                      className="inline-flex min-h-10 w-full items-center justify-center rounded-full bg-[var(--brand-solid)] px-5 text-sm font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)] disabled:opacity-60"
+                    >
+                      {payingInvoice ? 'Processing…' : 'Pay Invoice'}
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -1373,6 +1613,7 @@ export function DashboardPage({
         session={session}
         onClose={() => setSelectedDoctor(null)}
         onRequireLogin={() => {}}
+        onAppointmentChanged={refreshPatientData}
       />
 
       {showEditModal && (
@@ -1410,7 +1651,10 @@ export function DashboardPage({
               className="mt-4 space-y-3"
             >
               {profileMsg && (
-                <p role="status" className="text-xs font-semibold text-[var(--status-success-ink)]">
+                <p
+                  role="status"
+                  className="text-xs font-semibold text-[var(--status-success-ink)]"
+                >
                   {profileMsg}
                 </p>
               )}
@@ -1442,10 +1686,21 @@ export function DashboardPage({
                     id="prof-email"
                     type="email"
                     value={email}
-                    disabled
-                    readOnly
-                    className="field-input cursor-not-allowed bg-[var(--surface-subtle)] opacity-65"
+                    placeholder="name@example.com"
+                    aria-invalid={fieldErrors.email ? 'true' : 'false'}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (fieldErrors.email) {
+                        setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                      }
+                    }}
+                    className="field-input"
                   />
+                  {fieldErrors.email && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
+                      {fieldErrors.email}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1458,21 +1713,10 @@ export function DashboardPage({
                     id="prof-first"
                     type="text"
                     value={firstName}
-                    placeholder="First name"
-                    aria-invalid={fieldErrors.firstName ? 'true' : 'false'}
-                    onChange={(e) => {
-                      setFirstName(e.target.value);
-                      if (fieldErrors.firstName) {
-                        setFieldErrors((prev) => ({ ...prev, firstName: undefined }));
-                      }
-                    }}
-                    className="field-input"
+                    disabled
+                    readOnly
+                    className="field-input cursor-not-allowed bg-[var(--surface-subtle)] opacity-65"
                   />
-                  {fieldErrors.firstName && (
-                    <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
-                      {fieldErrors.firstName}
-                    </p>
-                  )}
                 </div>
                 <div>
                   <label htmlFor="prof-last" className="mb-1 block text-xs font-medium">
@@ -1482,21 +1726,10 @@ export function DashboardPage({
                     id="prof-last"
                     type="text"
                     value={lastName}
-                    placeholder="Last name"
-                    aria-invalid={fieldErrors.lastName ? 'true' : 'false'}
-                    onChange={(e) => {
-                      setLastName(e.target.value);
-                      if (fieldErrors.lastName) {
-                        setFieldErrors((prev) => ({ ...prev, lastName: undefined }));
-                      }
-                    }}
-                    className="field-input"
+                    disabled
+                    readOnly
+                    className="field-input cursor-not-allowed bg-[var(--surface-subtle)] opacity-65"
                   />
-                  {fieldErrors.lastName && (
-                    <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
-                      {fieldErrors.lastName}
-                    </p>
-                  )}
                 </div>
               </div>
 
@@ -1508,6 +1741,8 @@ export function DashboardPage({
                   id="prof-username"
                   type="text"
                   value={username}
+                  disabled={!useProfileMeEndpoint}
+                  readOnly={!useProfileMeEndpoint}
                   placeholder="@username"
                   aria-invalid={fieldErrors.username ? 'true' : 'false'}
                   onChange={(e) => {
@@ -1516,7 +1751,11 @@ export function DashboardPage({
                       setFieldErrors((prev) => ({ ...prev, username: undefined }));
                     }
                   }}
-                  className="field-input"
+                  className={
+                    useProfileMeEndpoint
+                      ? 'field-input'
+                      : 'field-input cursor-not-allowed bg-[var(--surface-subtle)] opacity-65'
+                  }
                 />
                 {fieldErrors.username && (
                   <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
@@ -1532,11 +1771,23 @@ export function DashboardPage({
                 <input
                   id="prof-street"
                   type="text"
+                  maxLength={150}
                   value={street}
                   placeholder="Street address"
-                  onChange={(e) => setStreet(e.target.value)}
+                  aria-invalid={fieldErrors.street ? 'true' : 'false'}
+                  onChange={(e) => {
+                    setStreet(e.target.value);
+                    if (fieldErrors.street) {
+                      setFieldErrors((prev) => ({ ...prev, street: undefined }));
+                    }
+                  }}
                   className="field-input"
                 />
+                {fieldErrors.street && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
+                    {fieldErrors.street}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1547,11 +1798,23 @@ export function DashboardPage({
                   <input
                     id="prof-city"
                     type="text"
+                    maxLength={80}
                     value={city}
                     placeholder="City"
-                    onChange={(e) => setCity(e.target.value)}
+                    aria-invalid={fieldErrors.city ? 'true' : 'false'}
+                    onChange={(e) => {
+                      setCity(e.target.value);
+                      if (fieldErrors.city) {
+                        setFieldErrors((prev) => ({ ...prev, city: undefined }));
+                      }
+                    }}
                     className="field-input"
                   />
+                  {fieldErrors.city && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
+                      {fieldErrors.city}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="prof-gov" className="mb-1 block text-xs font-medium">
@@ -1560,11 +1823,23 @@ export function DashboardPage({
                   <input
                     id="prof-gov"
                     type="text"
+                    maxLength={40}
                     value={governorate}
                     placeholder="Governorate"
-                    onChange={(e) => setGovernorate(e.target.value)}
+                    aria-invalid={fieldErrors.governorate ? 'true' : 'false'}
+                    onChange={(e) => {
+                      setGovernorate(e.target.value);
+                      if (fieldErrors.governorate) {
+                        setFieldErrors((prev) => ({ ...prev, governorate: undefined }));
+                      }
+                    }}
                     className="field-input"
                   />
+                  {fieldErrors.governorate && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
+                      {fieldErrors.governorate}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1625,7 +1900,10 @@ export function DashboardPage({
             </form>
 
             {pwdMsg && (
-              <p role="status" className="mt-3 text-xs font-semibold text-[var(--status-success-ink)]">
+              <p
+                role="status"
+                className="mt-3 text-xs font-semibold text-[var(--status-success-ink)]"
+              >
                 {pwdMsg}
               </p>
             )}
@@ -1636,9 +1914,7 @@ export function DashboardPage({
                 onSubmit={(e) => void handleChangePassword(e)}
                 className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-4"
               >
-                <h3 className="text-sm font-bold text-[var(--ink-primary)]">
-                  Change Password
-                </h3>
+                <h3 className="text-sm font-bold text-[var(--ink-primary)]">Change Password</h3>
                 {pwdErrors.form && (
                   <p role="alert" className="text-xs font-semibold text-[var(--status-error)]">
                     {pwdErrors.form}
@@ -1740,51 +2016,51 @@ export function DashboardPage({
               </form>
             )}
 
-            <div className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[var(--ink-primary)]">
-                  Payment Methods
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCardErrors({});
-                    setShowAddCardModal(true);
-                  }}
-                  className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-strong)] px-3 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
-                >
-                  + Add Card
-                </button>
-              </div>
-              {savedCards.length === 0 ? (
-                <p className="text-xs text-[var(--ink-muted)]">No saved credit cards.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {savedCards.map((c) => (
-                    <li
-                      key={c.id}
-                      className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold text-[var(--ink-primary)]">
-                          {c.brand} •••• {c.last4}
-                        </p>
-                        <p className="text-[var(--ink-muted)]">
-                          {c.holderName} · Exp {c.expiry}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCard(c.id)}
-                        className="font-semibold text-[var(--status-error)] hover:underline"
+            {isPatient && (
+              <div className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-[var(--ink-primary)]">Payment Methods</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCardErrors({});
+                      setShowAddCardModal(true);
+                    }}
+                    className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-strong)] px-3 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    + Add Card
+                  </button>
+                </div>
+                {savedCards.length === 0 ? (
+                  <p className="text-xs text-[var(--ink-muted)]">No saved credit cards.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {savedCards.map((c) => (
+                      <li
+                        key={c.id}
+                        className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs"
                       >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+                        <div>
+                          <p className="font-semibold text-[var(--ink-primary)]">
+                            {c.brand} •••• {c.last4}
+                          </p>
+                          <p className="text-[var(--ink-muted)]">
+                            {c.holderName} · Exp {c.expiry}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCard(c.id)}
+                          className="font-semibold text-[var(--status-error)] hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

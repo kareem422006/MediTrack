@@ -37,10 +37,10 @@ public record UpdateDoctorContactRequest : IValidatableObject
     [Required, EmailAddress, StringLength(100)]
     public string Email { get; init; } = string.Empty;
 
-    [Required, StringLength(30)]
+    [Required, StringLength(150)]
     public string Street { get; init; } = string.Empty;
 
-    [Required, StringLength(20)]
+    [Required, StringLength(80)]
     public string City { get; init; } = string.Empty;
 
     [Required, StringLength(40)]

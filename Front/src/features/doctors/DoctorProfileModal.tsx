@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ProgressiveAvatar } from '../../components/ProgressiveAvatar';
-import { setAuthSession, type AuthSession } from '../auth/authSession';
+import {
+  extractApiError,
+  fetchWithAuth,
+  unwrapApiData,
+  type AuthSession,
+} from '../auth/authSession';
 import type { PublicDoctor } from './doctorsApi';
+import { useDoctorPhoto } from './useDoctorPhoto';
 
 export interface DoctorProfileModalProps {
   doctor: PublicDoctor | null;
@@ -9,6 +15,7 @@ export interface DoctorProfileModalProps {
   onClose: () => void;
   onRequireLogin: () => void;
   onBookedSuccess?: () => void;
+  onAppointmentChanged?: () => void;
 }
 
 const CLINIC_TIME_SLOTS = [
@@ -36,6 +43,7 @@ interface ExistingPatientAppointment {
   doctorName?: string;
   appointmentDate?: string;
   appointmentTime?: string;
+  apptStatus?: string;
   status?: string;
   reason?: string;
 }
@@ -46,14 +54,34 @@ function getDefaultTomorrowDate(): string {
   return d.toISOString().split('T')[0];
 }
 
-export function DoctorProfileModal({
+function readAppointmentStatus(appt: ExistingPatientAppointment): string {
+  return appt.apptStatus ?? appt.status ?? 'Scheduled';
+}
+
+export function DoctorProfileModal(props: DoctorProfileModalProps) {
+  if (!props.doctor) return null;
+  return <DoctorProfileModalBody key={props.doctor.nationalId} {...props} doctor={props.doctor} />;
+}
+
+interface DoctorProfileModalBodyProps extends Omit<DoctorProfileModalProps, 'doctor'> {
+  doctor: PublicDoctor;
+}
+
+function DoctorProfileModalBody({
   doctor,
   session,
   onClose,
   onRequireLogin,
   onBookedSuccess,
-}: DoctorProfileModalProps) {
+  onAppointmentChanged,
+}: DoctorProfileModalBodyProps) {
   const isPatientSession = Boolean(session && session.loginAs === 'Patient');
+  const avatarSrc = useDoctorPhoto(
+    doctor.nationalId,
+    doctor.hasCustomPicture,
+    doctor.photoUrl,
+    session,
+  );
 
   const [showBookingForm, setShowBookingForm] = useState(false);
   const [date, setDate] = useState<string>(getDefaultTomorrowDate);
@@ -68,34 +96,22 @@ export function DoctorProfileModal({
   const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
-    setShowBookingForm(false);
-    setErrorMsg(null);
-    setBooked(false);
-    setReason('');
-    setDate(getDefaultTomorrowDate());
-    setSelectedSlot('09:00');
-    setExistingDoctorAppt(null);
-  }, [doctor]);
-
-  useEffect(() => {
-    if (!doctor || !isPatientSession || !session) return;
+    if (!isPatientSession || !session) return;
     const controller = new AbortController();
     void (async () => {
       try {
-        const res = await fetch('/api/v1/patient/appointments?scope=upcoming', {
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${session.accessToken}`,
-          },
-          signal: controller.signal,
-        });
+        const res = await fetchWithAuth(
+          '/api/v1/patient/appointments?scope=upcoming',
+          { signal: controller.signal },
+          session.accessToken,
+        );
         if (!res.ok) return;
         const list = (await res.json()) as ExistingPatientAppointment[];
         const busy = new Set<string>();
         let matchedAppt: ExistingPatientAppointment | null = null;
 
         for (const appt of Array.isArray(list) ? list : []) {
-          const statusLower = (appt.status ?? '').toLowerCase();
+          const statusLower = readAppointmentStatus(appt).toLowerCase();
           const isInactive =
             statusLower === 'cancelled' ||
             statusLower === 'canceled' ||
@@ -121,28 +137,25 @@ export function DoctorProfileModal({
         if (!controller.signal.aborted) {
           setExistingDoctorAppt(matchedAppt);
           setTakenSlots(busy);
-          const firstOpen = CLINIC_TIME_SLOTS.find((s) => !busy.has(s));
-          if (firstOpen && busy.has(selectedSlot)) {
-            setSelectedSlot(firstOpen);
-          }
+          setSelectedSlot((prev) => {
+            if (!busy.has(prev)) return prev;
+            return CLINIC_TIME_SLOTS.find((s) => !busy.has(s)) ?? prev;
+          });
         }
       } catch {
         // Ignore non-blocking slot precheck errors
       }
     })();
     return () => controller.abort();
-  }, [doctor, isPatientSession, session, date, selectedSlot]);
+  }, [doctor.fullName, doctor.nationalId, isPatientSession, session, date]);
 
   useEffect(() => {
-    if (!doctor) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [doctor, onClose]);
-
-  if (!doctor) return null;
+  }, [onClose]);
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -169,74 +182,51 @@ export function DoctorProfileModal({
     setErrorMsg(null);
 
     try {
-      const sendBooking = (token: string) =>
-        fetch('/api/v1/patient/appointments', {
+      const res = await fetchWithAuth(
+        '/api/v1/patient/appointments',
+        {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             doctorNationalId: doctor.nationalId,
             appointmentDate: date,
             appointmentTime: `${selectedSlot}:00`,
             reason: reason.trim(),
           }),
-        });
-
-      let res = await sendBooking(session.accessToken);
+        },
+        session.accessToken,
+      );
 
       if (res.status === 401) {
-        const refreshRes = await fetch('/api/v1/auth/refresh', {
-          method: 'POST',
-          credentials: 'include',
-        });
-        if (refreshRes.ok) {
-          const refreshed = (await refreshRes.json()) as {
-            accessToken: string;
-            accessExpiresAt: string;
-          };
-          setAuthSession(
-            refreshed.accessToken,
-            refreshed.accessExpiresAt,
-            session.loginAs,
-          );
-          res = await sendBooking(refreshed.accessToken);
-        } else {
-          setErrorMsg('Your session expired. Please sign in again to book.');
-          return;
-        }
+        setErrorMsg('Your session expired. Please sign in again to book.');
+        return;
       }
 
       if (res.ok) {
-        const created = (await res.json().catch(() => null)) as ExistingPatientAppointment | null;
+        const raw = (await res.json().catch(() => null)) as unknown;
+        const created = raw ? unwrapApiData<ExistingPatientAppointment>(raw) : null;
         if (created) setExistingDoctorAppt(created);
         setBooked(true);
         setShowBookingForm(false);
+        onAppointmentChanged?.();
         return;
       }
 
       if (res.status === 409) {
         setTakenSlots((prev) => new Set(prev).add(selectedSlot));
-        setErrorMsg(
+        const conflictMsg = await extractApiError(
+          res,
           'That time slot is no longer available. Please select another slot below.',
         );
+        setErrorMsg(conflictMsg);
         return;
       }
 
-      const data = (await res.json().catch(() => ({}))) as {
-        message?: string;
-        detail?: string;
-        title?: string;
-        error?: string;
-      };
       setErrorMsg(
-        data.message ||
-        data.detail ||
-        data.error ||
-        data.title ||
-        'Unable to book this slot. Please try another date or time.',
+        await extractApiError(
+          res,
+          'Unable to book this slot. Please try another date or time.',
+        ),
       );
     } catch {
       setErrorMsg('Connection interrupted. Please check your network and try again.');
@@ -251,22 +241,26 @@ export function DoctorProfileModal({
     setErrorMsg(null);
 
     try {
-      const res = await fetch(
+      const res = await fetchWithAuth(
         `/api/v1/patient/appointments/${String(existingDoctorAppt.appointmentId)}/cancel`,
-        {
-          method: 'PATCH',
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${session.accessToken}`,
-          },
-        },
+        { method: 'PATCH' },
+        session.accessToken,
       );
       if (res.ok) {
+        const cancelledTime = existingDoctorAppt.appointmentTime?.slice(0, 5);
+        const cancelledDate = existingDoctorAppt.appointmentDate;
         setExistingDoctorAppt(null);
         setBooked(false);
+        if (cancelledTime && cancelledDate === date) {
+          setTakenSlots((prev) => {
+            const next = new Set(prev);
+            next.delete(cancelledTime);
+            return next;
+          });
+        }
+        onAppointmentChanged?.();
       } else {
-        const data = (await res.json().catch(() => ({}))) as { message?: string };
-        setErrorMsg(data.message || 'Unable to cancel this appointment.');
+        setErrorMsg(await extractApiError(res, 'Unable to cancel this appointment.'));
       }
     } catch {
       setErrorMsg('Connection interrupted. Please try again.');
@@ -290,7 +284,8 @@ export function DoctorProfileModal({
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
             <ProgressiveAvatar
-              src={doctor.photoUrl ?? null}
+              key={avatarSrc ?? 'default'}
+              src={avatarSrc}
               fallbackSrc="/default-doctor.svg"
               alt={doctor.fullName}
               size={80}
@@ -371,7 +366,7 @@ export function DoctorProfileModal({
                 Your Scheduled Appointment
               </span>
               <span className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand-primary)]">
-                {existingDoctorAppt.status ?? 'Scheduled'}
+                {readAppointmentStatus(existingDoctorAppt)}
               </span>
             </div>
             <p className="tabular-nums text-xs font-medium text-[var(--ink-primary)]">

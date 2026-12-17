@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { extractApiError, fetchWithAuth } from '../auth/authSession';
 import { AdminStatisticsDashboard } from './AdminStatisticsDashboard';
 
 type AdminTab = 'statistics' | 'employees' | 'departments' | 'facilities';
 type CreateRole = 'Admin' | 'Doctor' | 'Staff';
+
+interface EmployeeDoctorSummary {
+  specialization?: string;
+  licenseNo?: number;
+  consultationFee?: number;
+}
 
 interface EmployeeItem {
   nationalId: string;
@@ -10,11 +17,12 @@ interface EmployeeItem {
   email?: string;
   username?: string;
   roles?: string[];
-  departmentName?: string;
+  deptName?: string | null;
   deptId?: number | null;
-  specialization?: string;
-  jobRole?: string;
+  doctor?: EmployeeDoctorSummary | null;
+  jobRole?: string | null;
   isActive?: boolean;
+  isAdmin?: boolean;
 }
 
 interface DepartmentItem {
@@ -25,6 +33,8 @@ interface DepartmentItem {
   phoneNo: string;
   headNationalId?: string;
   headName?: string;
+  totalEmployees?: number;
+  operatingRoomsCount?: number;
 }
 
 interface OperatingRoomItem {
@@ -32,6 +42,7 @@ interface OperatingRoomItem {
   orName: string;
   orStatus: string;
   floor: number;
+  deptId?: number;
   deptName?: string;
 }
 
@@ -39,11 +50,13 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
   const [tab, setTab] = useState<AdminTab>('statistics');
 
   const [employees, setEmployees] = useState<EmployeeItem[]>([]);
+  const [activeDoctors, setActiveDoctors] = useState<EmployeeItem[]>([]);
   const [empSearch, setEmpSearch] = useState('');
   const [empRole, setEmpRole] = useState('');
   const [empLoading, setEmpLoading] = useState(false);
   const [empErr, setEmpErr] = useState<string | null>(null);
   const [empMsg, setEmpMsg] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createRole, setCreateRole] = useState<CreateRole>('Doctor');
@@ -68,85 +81,119 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
 
+  const [reactivateTarget, setReactivateTarget] = useState<EmployeeItem | null>(null);
+  const [reactivatePassword, setReactivatePassword] = useState('');
+  const [reactivating, setReactivating] = useState(false);
+
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [deptHeadInputs, setDeptHeadInputs] = useState<Record<number, string>>({});
   const [deptMsg, setDeptMsg] = useState<string | null>(null);
   const [deptErr, setDeptErr] = useState<string | null>(null);
+  const [showCreateDeptModal, setShowCreateDeptModal] = useState(false);
+  const [newDeptName, setNewDeptName] = useState('');
+  const [newDeptBuilding, setNewDeptBuilding] = useState('1');
+  const [newDeptFloor, setNewDeptFloor] = useState('1');
+  const [newDeptPhone, setNewDeptPhone] = useState('');
+  const [newDeptHeadId, setNewDeptHeadId] = useState('');
+  const [creatingDept, setCreatingDept] = useState(false);
 
   const [rooms, setRooms] = useState<OperatingRoomItem[]>([]);
+  const [roomMsg, setRoomMsg] = useState<string | null>(null);
+  const [roomErr, setRoomErr] = useState<string | null>(null);
+  const [showCreateRoomModal, setShowCreateRoomModal] = useState(false);
+  const [newRoomName, setNewRoomName] = useState('');
+  const [newRoomFloor, setNewRoomFloor] = useState('1');
+  const [newRoomDeptId, setNewRoomDeptId] = useState('');
+  const [creatingRoom, setCreatingRoom] = useState(false);
 
-  const loadEmployees = useCallback(async () => {
-    setEmpLoading(true);
-    setEmpErr(null);
-    const params = new URLSearchParams({ Page: '1', PageSize: '50' });
-    if (empSearch.trim()) params.set('Search', empSearch.trim());
-    if (empRole) params.set('Role', empRole);
+  const triggerReload = useCallback(() => {
+    setReloadTick((t) => t + 1);
+  }, []);
 
-    try {
-      const res = await fetch(`/api/v1/admin/employees?${params.toString()}`, {
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const fetchEmployees = async () => {
+      const params = new URLSearchParams({ Page: '1', PageSize: '50' });
+      if (empSearch.trim()) params.set('Search', empSearch.trim());
+      if (empRole) params.set('Role', empRole);
+      const res = await fetchWithAuth(
+        `/api/v1/admin/employees?${params.toString()}`,
+        { signal: controller.signal },
+        accessToken,
+      );
       if (!res.ok) {
-        setEmpErr(`Failed to load employees (HTTP ${res.status}).`);
+        if (!controller.signal.aborted) {
+          setEmpErr(await extractApiError(res, `Failed to load employees (HTTP ${res.status}).`));
+        }
         return;
       }
       const data = (await res.json()) as { items?: EmployeeItem[] };
-      setEmployees(Array.isArray(data.items) ? data.items : []);
-    } catch {
-      setEmpErr('Connection interrupted while loading employees.');
-    } finally {
-      setEmpLoading(false);
-    }
-  }, [accessToken, empRole, empSearch]);
+      if (!controller.signal.aborted) {
+        setEmployees(Array.isArray(data.items) ? data.items : []);
+        setEmpErr(null);
+      }
+    };
 
-  const loadDepartments = useCallback(async () => {
-    try {
-      const res = await fetch('/api/v1/departments', {
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      if (res.ok) {
+    const fetchActiveDoctors = async () => {
+      const res = await fetchWithAuth(
+        '/api/v1/admin/employees?Role=Doctor&IsActive=true&Page=1&PageSize=100',
+        { signal: controller.signal },
+        accessToken,
+      );
+      if (res.ok && !controller.signal.aborted) {
+        const data = (await res.json()) as { items?: EmployeeItem[] };
+        setActiveDoctors(Array.isArray(data.items) ? data.items : []);
+      }
+    };
+
+    const fetchDepartments = async () => {
+      const res = await fetchWithAuth(
+        '/api/v1/departments',
+        { signal: controller.signal },
+        accessToken,
+      );
+      if (res.ok && !controller.signal.aborted) {
         const list = (await res.json()) as DepartmentItem[];
         setDepartments(Array.isArray(list) ? list : []);
       }
-    } catch {
-      // Ignore transient error
-    }
-  }, [accessToken]);
+    };
 
-  const loadRooms = useCallback(async () => {
-    try {
-      const res = await fetch('/api/v1/operating-rooms', {
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      if (res.ok) {
+    const fetchRooms = async () => {
+      const res = await fetchWithAuth(
+        '/api/v1/operating-rooms',
+        { signal: controller.signal },
+        accessToken,
+      );
+      if (res.ok && !controller.signal.aborted) {
         const list = (await res.json()) as OperatingRoomItem[];
         setRooms(Array.isArray(list) ? list : []);
       }
-    } catch {
-      // Ignore transient error
-    }
-  }, [accessToken]);
+    };
 
-  useEffect(() => {
-    if (tab === 'employees') {
-      void loadEmployees();
-      void loadDepartments();
-    } else if (tab === 'departments') {
-      void loadDepartments();
-      void loadEmployees();
-    } else if (tab === 'facilities') {
-      void loadRooms();
-    }
-  }, [tab, loadEmployees, loadDepartments, loadRooms]);
+    void (async () => {
+      try {
+        if (tab === 'employees') {
+          setEmpLoading(true);
+          await Promise.all([fetchEmployees(), fetchDepartments()]);
+        } else if (tab === 'departments') {
+          await Promise.all([fetchDepartments(), fetchActiveDoctors()]);
+        } else if (tab === 'facilities') {
+          await Promise.all([fetchRooms(), fetchDepartments()]);
+        }
+      } catch {
+        if (!controller.signal.aborted && tab === 'employees') {
+          setEmpErr('Connection interrupted while loading employees.');
+        }
+      } finally {
+        if (!controller.signal.aborted && tab === 'employees') {
+          setEmpLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [accessToken, tab, empRole, empSearch, reloadTick]);
 
   const handleEmployeeAction = async (
     nationalId: string,
@@ -157,25 +204,84 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
 
     const config =
       action === 'promote'
-        ? { url: `/api/v1/admin/employees/${nationalId}/promote-admin`, method: 'PUT' }
+        ? { url: `/api/v1/admin/employees/${encodeURIComponent(nationalId)}/promote-admin`, method: 'PUT' }
         : action === 'revoke'
-          ? { url: `/api/v1/admin/employees/${nationalId}/admin-role`, method: 'DELETE' }
-          : { url: `/api/v1/admin/employees/${nationalId}/deactivate`, method: 'PATCH' };
+          ? { url: `/api/v1/admin/employees/${encodeURIComponent(nationalId)}/admin-role`, method: 'DELETE' }
+          : { url: `/api/v1/admin/employees/${encodeURIComponent(nationalId)}/deactivate`, method: 'PATCH' };
 
     try {
-      const res = await fetch(config.url, {
-        method: config.method,
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      const res = await fetchWithAuth(config.url, { method: config.method }, accessToken);
       if (res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
         setEmpMsg(body.message || 'Employee updated.');
-        void loadEmployees();
+        triggerReload();
       } else {
-        setEmpErr(body.message || `Action failed (HTTP ${res.status}).`);
+        setEmpErr(await extractApiError(res, `Action failed (HTTP ${res.status}).`));
+      }
+    } catch {
+      setEmpErr('Connection interrupted.');
+    }
+  };
+
+  const handleReactivateEmployee = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reactivateTarget || reactivating) return;
+    if (reactivatePassword.length < 8) {
+      setEmpErr('New password must be at least 8 characters.');
+      return;
+    }
+
+    setReactivating(true);
+    setEmpErr(null);
+    setEmpMsg(null);
+
+    try {
+      const res = await fetchWithAuth(
+        `/api/v1/admin/employees/${encodeURIComponent(reactivateTarget.nationalId)}/reactivate`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            newPassword: reactivatePassword,
+            confirmEmailImmediately: true,
+          }),
+        },
+        accessToken,
+      );
+      if (res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        setEmpMsg(body.message || 'Employee reactivated.');
+        setReactivateTarget(null);
+        setReactivatePassword('');
+        triggerReload();
+      } else {
+        setEmpErr(await extractApiError(res, 'Unable to reactivate employee.'));
+      }
+    } catch {
+      setEmpErr('Connection interrupted.');
+    } finally {
+      setReactivating(false);
+    }
+  };
+
+  const handleTransferDepartment = async (nationalId: string, deptValue: string) => {
+    setEmpMsg(null);
+    setEmpErr(null);
+    try {
+      const res = await fetchWithAuth(
+        `/api/v1/admin/employees/${encodeURIComponent(nationalId)}/department`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deptId: deptValue ? Number(deptValue) : null }),
+        },
+        accessToken,
+      );
+      if (res.ok) {
+        setEmpMsg('Department assignment updated.');
+        triggerReload();
+      } else {
+        setEmpErr(await extractApiError(res, 'Unable to update department assignment.'));
       }
     } catch {
       setEmpErr('Connection interrupted.');
@@ -225,19 +331,19 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
       basePayload.licenseNo = Number(cLicenseNo) || 10001;
       basePayload.consultationFee = Number(cFee) || 0;
     } else if (createRole === 'Staff') {
-      basePayload.jobRole = cJobRole.trim() || 'Staff';
+      basePayload.jobRole = cJobRole.trim() || 'Nurse';
     }
 
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+      const res = await fetchWithAuth(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(basePayload),
         },
-        body: JSON.stringify(basePayload),
-      });
+        accessToken,
+      );
       if (res.ok) {
         setShowCreateModal(false);
         setEmpMsg(`${createRole} account created.`);
@@ -247,15 +353,59 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
         setCUsername('');
         setCEmail('');
         setCPassword('');
-        void loadEmployees();
+        triggerReload();
       } else {
-        const err = (await res.json().catch(() => ({}))) as { message?: string; detail?: string };
-        setCreateErr(err.message || err.detail || `Unable to create ${createRole} (HTTP ${res.status}).`);
+        setCreateErr(await extractApiError(res, `Unable to create ${createRole} (HTTP ${res.status}).`));
       }
     } catch {
       setCreateErr('Connection interrupted.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleCreateDepartment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (creatingDept) return;
+    setDeptErr(null);
+    setDeptMsg(null);
+
+    if (!newDeptName.trim() || !newDeptPhone.trim() || !newDeptHeadId) {
+      setDeptErr('Department name, phone number, and head doctor are required.');
+      return;
+    }
+
+    setCreatingDept(true);
+    try {
+      const res = await fetchWithAuth(
+        '/api/v1/departments',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deptName: newDeptName.trim(),
+            building: Number(newDeptBuilding) || 1,
+            floor: Number(newDeptFloor) || 1,
+            phoneNo: newDeptPhone.trim(),
+            headNationalId: newDeptHeadId,
+          }),
+        },
+        accessToken,
+      );
+      if (res.ok) {
+        setShowCreateDeptModal(false);
+        setNewDeptName('');
+        setNewDeptPhone('');
+        setNewDeptHeadId('');
+        setDeptMsg('Department created.');
+        triggerReload();
+      } else {
+        setDeptErr(await extractApiError(res, 'Unable to create department.'));
+      }
+    } catch {
+      setDeptErr('Connection interrupted.');
+    } finally {
+      setCreatingDept(false);
     }
   };
 
@@ -266,41 +416,89 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
     setDeptErr(null);
 
     try {
-      const res = await fetch(`/api/v1/departments/${deptId}/head`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+      const res = await fetchWithAuth(
+        `/api/v1/departments/${deptId}/head`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ headNationalId }),
         },
-        body: JSON.stringify({ headNationalId }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { message?: string };
+        accessToken,
+      );
       if (res.ok) {
         setDeptMsg('Department head assigned.');
-        void loadDepartments();
+        triggerReload();
       } else {
-        setDeptErr(body.message || `Failed to assign head (HTTP ${res.status}).`);
+        setDeptErr(await extractApiError(res, `Failed to assign head (HTTP ${res.status}).`));
       }
     } catch {
       setDeptErr('Connection interrupted.');
     }
   };
 
-  const handleUpdateRoomStatus = async (orId: number, orStatus: string) => {
+  const handleCreateRoom = async (e: FormEvent) => {
+    e.preventDefault();
+    if (creatingRoom) return;
+    setRoomErr(null);
+    setRoomMsg(null);
+
+    if (!newRoomName.trim() || !newRoomDeptId) {
+      setRoomErr('Operating room name and department are required.');
+      return;
+    }
+
+    setCreatingRoom(true);
     try {
-      const res = await fetch(`/api/v1/operating-rooms/${orId}/status`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+      const res = await fetchWithAuth(
+        '/api/v1/operating-rooms',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orName: newRoomName.trim(),
+            floor: Number(newRoomFloor) || 1,
+            orStatus: 'Available',
+            deptId: Number(newRoomDeptId),
+          }),
         },
-        body: JSON.stringify({ orStatus }),
-      });
-      if (res.ok) void loadRooms();
+        accessToken,
+      );
+      if (res.ok) {
+        setShowCreateRoomModal(false);
+        setNewRoomName('');
+        setRoomMsg('Operating room created.');
+        triggerReload();
+      } else {
+        setRoomErr(await extractApiError(res, 'Unable to create operating room.'));
+      }
     } catch {
-      // Ignore transient error
+      setRoomErr('Connection interrupted.');
+    } finally {
+      setCreatingRoom(false);
+    }
+  };
+
+  const handleUpdateRoomStatus = async (orId: number, orStatus: string) => {
+    setRoomMsg(null);
+    setRoomErr(null);
+    try {
+      const res = await fetchWithAuth(
+        `/api/v1/operating-rooms/${orId}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orStatus }),
+        },
+        accessToken,
+      );
+      if (res.ok) {
+        setRoomMsg('Operating room status updated.');
+        triggerReload();
+      } else {
+        setRoomErr(await extractApiError(res, 'Unable to update operating room status.'));
+      }
+    } catch {
+      setRoomErr('Connection interrupted.');
     }
   };
 
@@ -354,10 +552,10 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
               </select>
               <button
                 type="button"
-                onClick={() => void loadEmployees()}
+                onClick={triggerReload}
                 className="inline-flex min-h-11 items-center justify-center rounded-full border border-[var(--border-strong)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
               >
-                Filter
+                Refresh
               </button>
             </div>
 
@@ -389,7 +587,7 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-xs font-semibold text-[var(--ink-muted)]">
                 <tr>
                   <th className="px-4 py-3">Worker</th>
-                  <th className="px-4 py-3">Roles</th>
+                  <th className="px-4 py-3">Roles &amp; Specialty</th>
                   <th className="px-4 py-3">Department</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -410,7 +608,8 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
                   </tr>
                 ) : (
                   employees.map((emp) => {
-                    const isEmpAdmin = emp.roles?.includes('Admin');
+                    const isEmpAdmin = emp.isAdmin || emp.roles?.includes('Admin');
+                    const subtitle = emp.doctor?.specialization || emp.jobRole || '';
                     return (
                       <tr key={emp.nationalId}>
                         <td className="px-4 py-3">
@@ -421,40 +620,78 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
                             {emp.email || emp.nationalId}
                           </p>
                         </td>
-                        <td className="px-4 py-3 text-xs font-semibold text-[var(--brand-primary)]">
-                          {emp.roles?.join(', ') || emp.specialization || emp.jobRole || 'Employee'}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-[var(--ink-muted)]">
-                          {emp.departmentName || 'Unassigned'}
+                        <td className="px-4 py-3 text-xs">
+                          <p className="font-semibold text-[var(--brand-primary)]">
+                            {emp.roles?.join(', ') || 'Employee'}
+                          </p>
+                          {subtitle && (
+                            <p className="text-[var(--ink-muted)]">{subtitle}</p>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-xs">
-                          {emp.isActive === false ? 'Deactivated' : 'Active'}
+                          <select
+                            aria-label={`Department for ${emp.fullName || emp.nationalId}`}
+                            value={emp.deptId != null ? String(emp.deptId) : ''}
+                            onChange={(e) =>
+                              void handleTransferDepartment(emp.nationalId, e.target.value)
+                            }
+                            className="field-input max-w-44 py-1 text-xs"
+                          >
+                            <option value="">{emp.deptName ? 'Unassigned' : 'Unassigned'}</option>
+                            {departments.map((d) => (
+                              <option key={d.deptId} value={d.deptId}>
+                                {d.deptName}
+                              </option>
+                            ))}
+                          </select>
                         </td>
-                        <td className="px-4 py-3 text-right space-x-2">
-                          {!isEmpAdmin ? (
+                        <td className="px-4 py-3 text-xs font-medium">
+                          {emp.isActive === false ? (
+                            <span className="text-[var(--status-error)]">Deactivated</span>
+                          ) : (
+                            <span className="text-[var(--status-success-ink)]">Active</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                          {emp.isActive === false ? (
                             <button
                               type="button"
-                              onClick={() => void handleEmployeeAction(emp.nationalId, 'promote')}
+                              onClick={() => {
+                                setReactivateTarget(emp);
+                                setReactivatePassword('');
+                              }}
                               className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
                             >
-                              Make Admin
+                              Reactivate
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handleEmployeeAction(emp.nationalId, 'revoke')}
-                              className="text-xs font-semibold text-[var(--status-warn)] hover:underline"
-                            >
-                              Revoke Admin
-                            </button>
+                            <>
+                              {!isEmpAdmin ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleEmployeeAction(emp.nationalId, 'promote')}
+                                  className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
+                                >
+                                  Make Admin
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleEmployeeAction(emp.nationalId, 'revoke')}
+                                  className="text-xs font-semibold text-[var(--status-warn)] hover:underline"
+                                >
+                                  Revoke Admin
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleEmployeeAction(emp.nationalId, 'deactivate')}
+                                className="text-xs font-semibold text-[var(--status-error)] hover:underline"
+                              >
+                                Deactivate
+                              </button>
+                            </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleEmployeeAction(emp.nationalId, 'deactivate')}
-                            className="text-xs font-semibold text-[var(--status-error)] hover:underline"
-                          >
-                            Deactivate
-                          </button>
                         </td>
                       </tr>
                     );
@@ -468,6 +705,21 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
 
       {tab === 'departments' && (
         <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[var(--ink-muted)]">
+              Manage hospital departments and appoint head doctors.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setDeptErr(null);
+                setShowCreateDeptModal(true);
+              }}
+              className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
+            >
+              + New Department
+            </button>
+          </div>
           {deptMsg && (
             <p role="status" className="text-xs font-semibold text-[var(--status-success-ink)]">
               {deptMsg}
@@ -509,13 +761,12 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
                     className="field-input flex-1"
                   >
                     <option value="">Select doctor to assign head…</option>
-                    {employees
-                      .filter((emp) => emp.roles?.includes('Doctor') || emp.specialization)
-                      .map((doc) => (
-                        <option key={doc.nationalId} value={doc.nationalId}>
-                          {doc.fullName || doc.nationalId}
-                        </option>
-                      ))}
+                    {activeDoctors.map((doc) => (
+                      <option key={doc.nationalId} value={doc.nationalId}>
+                        {doc.fullName || doc.nationalId}
+                        {doc.doctor?.specialization ? ` (${doc.doctor.specialization})` : ''}
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="button"
@@ -532,30 +783,251 @@ export function AdminWorkspace({ accessToken }: { accessToken: string }) {
       )}
 
       {tab === 'facilities' && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {rooms.map((rm) => (
-            <div
-              key={rm.orId}
-              className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]"
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[var(--ink-muted)]">
+              Create and update operating room operational statuses.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setRoomErr(null);
+                setShowCreateRoomModal(true);
+              }}
+              className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-[var(--ink-primary)]">{rm.orName}</h3>
-                <span className="text-xs font-semibold text-[var(--brand-primary)]">
-                  Floor {rm.floor}
-                </span>
+              + New Operating Room
+            </button>
+          </div>
+          {roomMsg && (
+            <p role="status" className="text-xs font-semibold text-[var(--status-success-ink)]">
+              {roomMsg}
+            </p>
+          )}
+          {roomErr && (
+            <p role="alert" className="text-xs font-semibold text-[var(--status-error)]">
+              {roomErr}
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {rooms.map((rm) => (
+              <div
+                key={rm.orId}
+                className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-bold text-[var(--ink-primary)]">{rm.orName}</h3>
+                    {rm.deptName && (
+                      <p className="text-xs text-[var(--ink-muted)]">{rm.deptName}</p>
+                    )}
+                  </div>
+                  <span className="text-xs font-semibold text-[var(--brand-primary)]">
+                    Floor {rm.floor}
+                  </span>
+                </div>
+                <select
+                  value={rm.orStatus}
+                  onChange={(e) => void handleUpdateRoomStatus(rm.orId, e.target.value)}
+                  className="field-input"
+                >
+                  <option value="Available">Available</option>
+                  <option value="Occupied">Occupied</option>
+                  <option value="Maintenance">Maintenance</option>
+                  <option value="Out of Service">Out of Service</option>
+                </select>
               </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {reactivateTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setReactivateTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-[var(--ink-primary)]">
+              Reactivate {reactivateTarget.fullName || reactivateTarget.nationalId}
+            </h2>
+            <form onSubmit={(e) => void handleReactivateEmployee(e)} className="mt-4 space-y-3">
+              <input
+                type="password"
+                value={reactivatePassword}
+                onChange={(e) => setReactivatePassword(e.target.value)}
+                placeholder="Temporary password (8+ chars)"
+                minLength={8}
+                required
+                className="field-input"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReactivateTarget(null)}
+                  className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-strong)] px-4 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reactivating}
+                  className="inline-flex min-h-9 items-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)]"
+                >
+                  {reactivating ? 'Reactivating…' : 'Reactivate'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showCreateDeptModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setShowCreateDeptModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-[var(--ink-primary)]">New Department</h2>
+            <form onSubmit={(e) => void handleCreateDepartment(e)} className="mt-4 space-y-3">
+              <input
+                type="text"
+                placeholder="Department name"
+                value={newDeptName}
+                onChange={(e) => setNewDeptName(e.target.value)}
+                required
+                className="field-input"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="number"
+                  placeholder="Building"
+                  value={newDeptBuilding}
+                  onChange={(e) => setNewDeptBuilding(e.target.value)}
+                  required
+                  className="field-input"
+                />
+                <input
+                  type="number"
+                  placeholder="Floor"
+                  value={newDeptFloor}
+                  onChange={(e) => setNewDeptFloor(e.target.value)}
+                  required
+                  className="field-input"
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Department phone"
+                value={newDeptPhone}
+                onChange={(e) => setNewDeptPhone(e.target.value)}
+                required
+                className="field-input"
+              />
               <select
-                value={rm.orStatus}
-                onChange={(e) => void handleUpdateRoomStatus(rm.orId, e.target.value)}
+                value={newDeptHeadId}
+                onChange={(e) => setNewDeptHeadId(e.target.value)}
+                required
                 className="field-input"
               >
-                <option value="Available">Available</option>
-                <option value="Occupied">Occupied</option>
-                <option value="Maintenance">Maintenance</option>
-                <option value="Out of Service">Out of Service</option>
+                <option value="">Select head doctor…</option>
+                {activeDoctors.map((doc) => (
+                  <option key={doc.nationalId} value={doc.nationalId}>
+                    {doc.fullName || doc.nationalId}
+                  </option>
+                ))}
               </select>
-            </div>
-          ))}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateDeptModal(false)}
+                  className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-strong)] px-4 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingDept}
+                  className="inline-flex min-h-9 items-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)]"
+                >
+                  {creatingDept ? 'Creating…' : 'Create Department'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showCreateRoomModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setShowCreateRoomModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-[var(--ink-primary)]">New Operating Room</h2>
+            <form onSubmit={(e) => void handleCreateRoom(e)} className="mt-4 space-y-3">
+              <input
+                type="text"
+                placeholder="Room name (e.g. Cardio OR-2)"
+                value={newRoomName}
+                onChange={(e) => setNewRoomName(e.target.value)}
+                required
+                className="field-input"
+              />
+              <input
+                type="number"
+                placeholder="Floor"
+                value={newRoomFloor}
+                onChange={(e) => setNewRoomFloor(e.target.value)}
+                required
+                className="field-input"
+              />
+              <select
+                value={newRoomDeptId}
+                onChange={(e) => setNewRoomDeptId(e.target.value)}
+                required
+                className="field-input"
+              >
+                <option value="">Select department…</option>
+                {departments.map((d) => (
+                  <option key={d.deptId} value={d.deptId}>
+                    {d.deptName}
+                  </option>
+                ))}
+              </select>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateRoomModal(false)}
+                  className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-strong)] px-4 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingRoom}
+                  className="inline-flex min-h-9 items-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)]"
+                >
+                  {creatingRoom ? 'Creating…' : 'Create Room'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

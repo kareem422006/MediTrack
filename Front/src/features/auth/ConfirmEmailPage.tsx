@@ -14,6 +14,8 @@ export function ConfirmEmailPage({
   onConfirmedSession,
   onConfirmedRedirectLogin,
 }: ConfirmEmailPageProps) {
+  const [targetEmail, setTargetEmail] = useState(email);
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
@@ -22,10 +24,16 @@ export function ConfirmEmailPage({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const codeRef = useRef<HTMLInputElement>(null);
+  const effectiveEmail = (email.trim() || targetEmail.trim());
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+
+    if (!effectiveEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveEmail)) {
+      setEmailError('Enter the email address associated with your account');
+      return;
+    }
 
     const trimmedCode = code.trim();
     if (!/^\d{6}$/.test(trimmedCode)) {
@@ -34,6 +42,7 @@ export function ConfirmEmailPage({
       return;
     }
 
+    setEmailError(null);
     setCodeError(null);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -45,7 +54,7 @@ export function ConfirmEmailPage({
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          email: email.trim(),
+          email: effectiveEmail,
           code: trimmedCode,
         }),
       });
@@ -63,7 +72,7 @@ export function ConfirmEmailPage({
           await onConfirmedSession(session);
           return;
         }
-        onConfirmedRedirectLogin(email.trim());
+        onConfirmedRedirectLogin(effectiveEmail);
         return;
       }
 
@@ -78,10 +87,14 @@ export function ConfirmEmailPage({
   };
 
   const handleResend = async () => {
-    if (!email.trim() || resending) return;
+    if (!effectiveEmail || resending) {
+      if (!effectiveEmail) setEmailError('Enter your account email first');
+      return;
+    }
 
     setResending(true);
     setErrorMsg(null);
+    setEmailError(null);
     setCodeError(null);
     setStatusMsg(null);
 
@@ -89,7 +102,7 @@ export function ConfirmEmailPage({
       const res = await fetch('/api/v1/auth/resend-confirmation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: effectiveEmail }),
       });
       if (res.ok) {
         setStatusMsg('A new 6-digit code was sent to your mailbox.');
@@ -142,6 +155,34 @@ export function ConfirmEmailPage({
         )}
 
         <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {!email.trim() && (
+            <div>
+              <label
+                htmlFor="confirm-email-input"
+                className="mb-1.5 block text-sm font-medium text-[var(--ink-primary)]"
+              >
+                Account email
+              </label>
+              <input
+                id="confirm-email-input"
+                type="email"
+                value={targetEmail}
+                placeholder="you@example.com"
+                aria-invalid={emailError ? 'true' : 'false'}
+                onChange={(e) => {
+                  setTargetEmail(e.target.value);
+                  if (emailError) setEmailError(null);
+                }}
+                className="field-input"
+              />
+              {emailError && (
+                <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--status-error)]">
+                  {emailError}
+                </p>
+              )}
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="confirm-code-input"
@@ -183,7 +224,7 @@ export function ConfirmEmailPage({
         <div className="mt-5 flex items-center justify-between text-xs text-[var(--ink-muted)]">
           <button
             type="button"
-            disabled={resending || !email.trim()}
+            disabled={resending || !effectiveEmail}
             onClick={() => void handleResend()}
             className="font-semibold text-[var(--brand-primary)] hover:underline disabled:opacity-50"
           >
@@ -191,7 +232,7 @@ export function ConfirmEmailPage({
           </button>
           <button
             type="button"
-            onClick={() => onConfirmedRedirectLogin(email.trim())}
+            onClick={() => onConfirmedRedirectLogin(effectiveEmail)}
             className="font-semibold text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
           >
             Back to Sign in

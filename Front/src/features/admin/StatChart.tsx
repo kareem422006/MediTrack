@@ -76,7 +76,15 @@ export function StatChart({
     const sumPos = positive.reduce((s, d) => s + d.value, 0) || 1;
     const radius = 64;
     const circumference = 2 * Math.PI * radius;
-    let offset = 0;
+    const segments = positive.reduce<
+      Array<{ slice: ChartDatum; dash: number; offset: number; idx: number }>
+    >((acc, slice, idx) => {
+      const prev = acc[acc.length - 1];
+      const offset = prev ? prev.offset + prev.dash : 0;
+      const dash = (slice.value / sumPos) * circumference;
+      acc.push({ slice, dash, offset, idx });
+      return acc;
+    }, []);
 
     return (
       <div className="grid grid-cols-1 items-center gap-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 md:grid-cols-12">
@@ -95,26 +103,20 @@ export function StatChart({
               stroke="var(--surface-subtle)"
               strokeWidth="24"
             />
-            {positive.map((slice, idx) => {
-              const frac = slice.value / sumPos;
-              const dash = frac * circumference;
-              const seg = (
-                <circle
-                  key={`${slice.label}-${idx}`}
-                  cx="90"
-                  cy="90"
-                  r={radius}
-                  fill="none"
-                  stroke={CHART_COLORS[idx % CHART_COLORS.length]}
-                  strokeWidth="24"
-                  strokeDasharray={`${dash} ${circumference - dash}`}
-                  strokeDashoffset={-offset}
-                  transform="rotate(-90 90 90)"
-                />
-              );
-              offset += dash;
-              return seg;
-            })}
+            {segments.map(({ slice, dash, offset, idx }) => (
+              <circle
+                key={`${slice.label}-${idx}`}
+                cx="90"
+                cy="90"
+                r={radius}
+                fill="none"
+                stroke={CHART_COLORS[idx % CHART_COLORS.length]}
+                strokeWidth="24"
+                strokeDasharray={`${dash} ${circumference - dash}`}
+                strokeDashoffset={-offset}
+                transform="rotate(-90 90 90)"
+              />
+            ))}
             <text
               x="90"
               y="86"

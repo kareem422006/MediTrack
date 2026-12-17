@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { extractApiError, fetchWithAuth } from '../auth/authSession';
 import { StatChart, type ChartDatum, type ChartKind } from './StatChart';
 
 interface StatEndpointConfig {
@@ -138,6 +139,32 @@ const ADMIN_STAT_ENDPOINTS: readonly StatEndpointConfig[] = [
   },
 ];
 
+const PREFERRED_LABEL_KEYS = [
+  'adminName',
+  'deptName',
+  'doctorName',
+  'period',
+  'groupKey',
+  'name',
+  'label',
+  'status',
+  'key',
+];
+
+const PREFERRED_VALUE_KEYS = [
+  'adminsCreated',
+  'employees',
+  'appointments',
+  'total',
+  'grossBilled',
+  'estimatedRevenue',
+  'invoices',
+  'count',
+  'value',
+];
+
+const NUM_FMT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
 function humanizeKey(key: string): string {
   return key
     .replace(/([A-Z])/g, ' $1')
@@ -148,26 +175,51 @@ function humanizeKey(key: string): string {
 function extractChartData(raw: unknown): {
   chartData: ChartDatum[];
   kpis: ChartDatum[];
+  detailedRows: Array<Record<string, unknown>>;
 } {
   if (!raw || typeof raw !== 'object') {
-    return { chartData: [], kpis: [] };
+    return { chartData: [], kpis: [], detailedRows: [] };
   }
 
   const obj = raw as Record<string, unknown>;
   const kpis: ChartDatum[] = [];
   const namedSeries: ChartDatum[] = [];
 
+  // Detailed reports return DetailedReportResponse<TRow> where data = PagedResponse<TRow> ({ items, totalCount, ... })
+  let rows: unknown[] | null = null;
   if (Array.isArray(obj.data)) {
-    for (const row of obj.data) {
+    rows = obj.data;
+  } else if (
+    obj.data &&
+    typeof obj.data === 'object' &&
+    Array.isArray((obj.data as { items?: unknown[] }).items)
+  ) {
+    rows = (obj.data as { items: unknown[] }).items;
+  }
+
+  if (rows !== null) {
+    const detailedRows: Array<Record<string, unknown>> = [];
+    for (const row of rows) {
       if (!row || typeof row !== 'object') continue;
       const r = row as Record<string, unknown>;
-      const labelKey = Object.keys(r).find((k) => typeof r[k] === 'string');
-      const numKey = Object.keys(r).find(
-        (k) =>
-          typeof r[k] === 'number' &&
-          !k.toLowerCase().includes('id') &&
-          !k.toLowerCase().includes('year'),
-      );
+      detailedRows.push(r);
+
+      const keys = Object.keys(r);
+      const labelKey =
+        PREFERRED_LABEL_KEYS.find((k) => typeof r[k] === 'string' && String(r[k]).trim() !== '') ??
+        keys.find((k) => typeof r[k] === 'string' && !k.toLowerCase().includes('id')) ??
+        keys.find((k) => typeof r[k] === 'string');
+
+      const numKey =
+        PREFERRED_VALUE_KEYS.find((k) => typeof r[k] === 'number' && Number.isFinite(r[k])) ??
+        keys.find(
+          (k) =>
+            typeof r[k] === 'number' &&
+            Number.isFinite(r[k]) &&
+            !k.toLowerCase().includes('id') &&
+            !k.toLowerCase().includes('year'),
+        );
+
       if (labelKey && numKey && typeof r[numKey] === 'number') {
         namedSeries.push({
           label: String(r[labelKey]),
@@ -175,14 +227,15 @@ function extractChartData(raw: unknown): {
         });
       }
     }
+
     if (obj.totals && typeof obj.totals === 'object') {
       for (const [k, v] of Object.entries(obj.totals as Record<string, unknown>)) {
-        if (typeof v === 'number' && Number.isFinite(v)) {
+        if (typeof v === 'number' && Number.isFinite(v) && !k.toLowerCase().includes('id')) {
           kpis.push({ label: humanizeKey(k), value: v });
         }
       }
     }
-    return { chartData: namedSeries, kpis };
+    return { chartData: namedSeries, kpis, detailedRows };
   }
 
   for (const [key, val] of Object.entries(obj)) {
@@ -211,7 +264,14 @@ function extractChartData(raw: unknown): {
   return {
     chartData: namedSeries.length > 0 ? namedSeries : kpis,
     kpis,
+    detailedRows: [],
   };
+}
+
+interface FetchState {
+  url: string;
+  payload: unknown;
+  error: string | null;
 }
 
 export function AdminStatisticsDashboard({ accessToken }: { accessToken: string }) {
@@ -232,9 +292,16 @@ export function AdminStatisticsDashboard({ accessToken }: { accessToken: string 
   const [status, setStatus] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
 
-  const [rawPayload, setRawPayload] = useState<unknown>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const targetUrl = appliedQuery ? `${activeCfg.path}?${appliedQuery}` : activeCfg.path;
+  const [fetchState, setFetchState] = useState<FetchState>({
+    url: '',
+    payload: null,
+    error: null,
+  });
+
+  const loading = fetchState.url !== targetUrl;
+  const rawPayload = loading ? null : fetchState.payload;
+  const errorMsg = loading ? null : fetchState.error;
 
   const selectReport = (cfg: StatEndpointConfig) => {
     setActiveId(cfg.id);
@@ -252,45 +319,41 @@ export function AdminStatisticsDashboard({ accessToken }: { accessToken: string 
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setErrorMsg(null);
-
-    const url = appliedQuery ? `${activeCfg.path}?${appliedQuery}` : activeCfg.path;
 
     void (async () => {
       try {
-        const res = await fetch(url, {
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${accessToken}`,
-          },
-          signal: controller.signal,
-        });
+        const res = await fetchWithAuth(
+          targetUrl,
+          { signal: controller.signal },
+          accessToken,
+        );
         if (!res.ok) {
-          const err = (await res.json().catch(() => ({}))) as { message?: string };
+          const message = await extractApiError(
+            res,
+            `Unable to load ${activeCfg.title} (HTTP ${res.status}).`,
+          );
           if (!controller.signal.aborted) {
-            setErrorMsg(err.message || `Unable to load ${activeCfg.title} (HTTP ${res.status}).`);
-            setRawPayload(null);
+            setFetchState({ url: targetUrl, payload: null, error: message });
           }
           return;
         }
         const json = (await res.json()) as unknown;
         if (!controller.signal.aborted) {
-          setRawPayload(json);
+          setFetchState({ url: targetUrl, payload: json, error: null });
         }
       } catch {
         if (!controller.signal.aborted) {
-          setErrorMsg('Connection interrupted while loading statistics.');
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
+          setFetchState({
+            url: targetUrl,
+            payload: null,
+            error: 'Connection interrupted while loading statistics.',
+          });
         }
       }
     })();
 
     return () => controller.abort();
-  }, [accessToken, activeCfg.path, activeCfg.title, appliedQuery]);
+  }, [accessToken, targetUrl, activeCfg.title]);
 
   const handleApplyFilters = (e: FormEvent) => {
     e.preventDefault();
@@ -312,7 +375,15 @@ export function AdminStatisticsDashboard({ accessToken }: { accessToken: string 
     setAppliedQuery(params.toString());
   };
 
-  const { chartData, kpis } = useMemo(() => extractChartData(rawPayload), [rawPayload]);
+  const { chartData, kpis, detailedRows } = useMemo(
+    () => extractChartData(rawPayload),
+    [rawPayload],
+  );
+
+  const detailedColumns = useMemo(() => {
+    if (detailedRows.length === 0) return [];
+    return Object.keys(detailedRows[0]);
+  }, [detailedRows]);
 
   return (
     <div className="space-y-6">
@@ -565,12 +636,49 @@ export function AdminStatisticsDashboard({ accessToken }: { accessToken: string 
                         {kpi.label}
                       </p>
                       <p className="tabular-nums mt-1 text-xl font-bold text-[var(--ink-primary)]">
-                        {new Intl.NumberFormat('en-US', {
-                          maximumFractionDigits: 2,
-                        }).format(kpi.value)}
+                        {NUM_FMT.format(kpi.value)}
                       </p>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {detailedRows.length > 0 && detailedColumns.length > 0 && (
+                <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-[var(--shadow-card)]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] font-semibold text-[var(--ink-muted)]">
+                      <tr>
+                        {detailedColumns.map((col) => (
+                          <th key={col} className="whitespace-nowrap px-3.5 py-2.5">
+                            {humanizeKey(col)}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {detailedRows.map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {detailedColumns.map((col) => {
+                            const cell = row[col];
+                            const formatted =
+                              typeof cell === 'number'
+                                ? NUM_FMT.format(cell)
+                                : cell == null
+                                  ? '—'
+                                  : String(cell);
+                            return (
+                              <td
+                                key={col}
+                                className="whitespace-nowrap px-3.5 py-2 tabular-nums text-[var(--ink-primary)]"
+                              >
+                                {formatted}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </>

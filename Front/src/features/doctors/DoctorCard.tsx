@@ -1,18 +1,27 @@
 import { ProgressiveAvatar } from '../../components/ProgressiveAvatar';
+import type { AuthSession } from '../auth/authSession';
 import type { PublicDoctor } from './doctorsApi';
+import { useDoctorPhoto } from './useDoctorPhoto';
 
 export interface DoctorCardProps {
   doctor: PublicDoctor;
   priority?: boolean;
+  session?: AuthSession | null;
   onSelect?: (doctor: PublicDoctor) => void;
 }
 
 export function DoctorCard({
   doctor,
   priority = false,
+  session = null,
   onSelect,
 }: DoctorCardProps) {
-  const avatarSrc = doctor.photoUrl ?? null;
+  const avatarSrc = useDoctorPhoto(
+    doctor.nationalId,
+    doctor.hasCustomPicture,
+    doctor.photoUrl,
+    session,
+  );
 
   return (
     <article
@@ -26,6 +35,7 @@ export function DoctorCard({
       >
         <div className="flex items-start gap-4">
           <ProgressiveAvatar
+            key={avatarSrc ?? 'default'}
             src={avatarSrc}
             fallbackSrc="/default-doctor.svg"
             alt={doctor.fullName}

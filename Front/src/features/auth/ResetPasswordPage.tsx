@@ -14,6 +14,7 @@ export function ResetPasswordPage({
   onResetSuccess,
   onEditEmail,
 }: ResetPasswordPageProps) {
+  const [targetEmail, setTargetEmail] = useState(email);
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -21,6 +22,7 @@ export function ResetPasswordPage({
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
+    email?: string;
     code?: string;
     password?: string;
     confirm?: string;
@@ -28,6 +30,7 @@ export function ResetPasswordPage({
   }>({});
 
   const codeRef = useRef<HTMLInputElement>(null);
+  const effectiveEmail = email.trim() || targetEmail.trim();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -37,24 +40,26 @@ export function ResetPasswordPage({
     const rulesMet = evaluatePasswordRules(newPassword).allMet;
     const matchMet = newPassword.length > 0 && newPassword === confirmPassword;
     const nextErrs: {
+      email?: string;
       code?: string;
       password?: string;
       confirm?: string;
     } = {};
 
+    if (!effectiveEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveEmail)) {
+      nextErrs.email = 'Enter a valid account email address';
+    }
     if (!/^\d{6}$/.test(code.trim())) {
       nextErrs.code = 'Enter the 6-digit reset code';
     }
-    if (!rulesMet || !matchMet) {
-      nextErrs.password = !rulesMet
-        ? 'Complete all password requirements below'
-        : 'Passwords do not match';
-      nextErrs.confirm = !matchMet
-        ? 'Passwords do not match'
-        : 'Complete all password requirements below';
+    if (!rulesMet) {
+      nextErrs.password = 'Complete all password requirements below';
+    }
+    if (!matchMet) {
+      nextErrs.confirm = 'Passwords do not match';
     }
 
-    if (nextErrs.code || nextErrs.password || nextErrs.confirm) {
+    if (nextErrs.email || nextErrs.code || nextErrs.password || nextErrs.confirm) {
       setErrors(nextErrs);
       if (nextErrs.code) codeRef.current?.focus();
       return;
@@ -68,14 +73,14 @@ export function ResetPasswordPage({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
-          email: email.trim(),
+          email: effectiveEmail,
           code: code.trim(),
           newPassword,
         }),
       });
 
       if (res.ok) {
-        onResetSuccess(email.trim());
+        onResetSuccess(effectiveEmail);
         return;
       }
 
@@ -122,6 +127,34 @@ export function ResetPasswordPage({
         )}
 
         <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {!email.trim() && (
+            <div>
+              <label
+                htmlFor="reset-email-input"
+                className="mb-1.5 block text-sm font-medium text-[var(--ink-primary)]"
+              >
+                Account email
+              </label>
+              <input
+                id="reset-email-input"
+                type="email"
+                value={targetEmail}
+                placeholder="you@example.com"
+                aria-invalid={errors.email ? 'true' : 'false'}
+                onChange={(e) => {
+                  setTargetEmail(e.target.value);
+                  if (errors.email) setErrors((p) => ({ ...p, email: undefined }));
+                }}
+                className="field-input"
+              />
+              {errors.email && (
+                <p role="alert" className="mt-1 text-xs font-medium text-[var(--status-error)]">
+                  {errors.email}
+                </p>
+              )}
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="reset-code-input"

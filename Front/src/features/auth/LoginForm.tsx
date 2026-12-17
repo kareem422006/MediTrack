@@ -56,13 +56,19 @@ export function LoginForm({
     setErrors({});
     setIsSubmitting(true);
 
+    const rawId = identifier.trim();
+    const normalizedIdentifier =
+      !rawId.startsWith('@') && !rawId.includes('@') && !/^\d+$/.test(rawId)
+        ? `@${rawId}`
+        : rawId;
+
     try {
       const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          identifier: identifier.trim(),
+          identifier: normalizedIdentifier,
           password,
           loginAs,
         }),
@@ -93,9 +99,14 @@ export function LoginForm({
         errData.code === 'EMAIL_NOT_CONFIRMED';
 
       if (isUnconfirmed) {
-        const targetEmail =
-          errData.email || (identifier.includes('@') ? identifier.trim() : '');
+        const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawId);
+        const targetEmail = errData.email || (looksLikeEmail ? rawId : '');
         onRequireConfirmEmail?.(targetEmail, loginAs);
+        return;
+      }
+
+      if (lowerMsg.includes('deactivated')) {
+        setErrors({ form: rawMsg || 'This account has been deactivated.' });
         return;
       }
 
@@ -172,7 +183,7 @@ export function LoginForm({
               type="text"
               autoComplete="username"
               value={identifier}
-              placeholder="e.g. patient.user or email@example.com"
+              placeholder="e.g. @patient.user, email@example.com, or National ID"
               aria-required="true"
               aria-invalid={errors.identifier ? 'true' : 'false'}
               aria-describedby={errors.identifier ? 'error-login-identifier' : undefined}
@@ -208,11 +219,12 @@ export function LoginForm({
               {onNavigateForgotPassword && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const trimmed = identifier.trim();
                     onNavigateForgotPassword(
-                      identifier.includes('@') ? identifier.trim() : undefined,
-                    )
-                  }
+                      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed : undefined,
+                    );
+                  }}
                   className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
                 >
                   Reset password

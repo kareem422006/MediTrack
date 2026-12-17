@@ -143,6 +143,13 @@ export function SignupForm({ onNavigateLogin, onSignupSuccess }: SignupFormProps
     const trimmedNid = nationalId.trim();
     const cleanedPhone = phone.replace(/\s+/g, '');
 
+    const todayIso = new Date().toISOString().split('T')[0];
+    const birthDateError = !birthDate
+      ? 'Birth date is required'
+      : birthDate < '1900-01-01' || birthDate > todayIso
+        ? 'Birth date must be between 1900-01-01 and today'
+        : undefined;
+
     const nextErrors: SignupErrors = {
       nationalId: !/^\d{1,20}$/.test(trimmedNid)
         ? 'National ID must be digits only'
@@ -152,10 +159,22 @@ export function SignupForm({ onNavigateLogin, onSignupSuccess }: SignupFormProps
       username: validateUsername(username),
       email: validateEmail(email),
       gender: !gender.trim() ? 'Gender is required' : undefined,
-      birthDate: !birthDate ? 'Birth date is required' : undefined,
-      street: !street.trim() ? 'Street is required' : undefined,
-      city: !city.trim() ? 'City is required' : undefined,
-      governorate: !governorate.trim() ? 'Governorate is required' : undefined,
+      birthDate: birthDateError,
+      street: !street.trim()
+        ? 'Street is required'
+        : street.trim().length > 150
+          ? 'Street cannot exceed 150 characters'
+          : undefined,
+      city: !city.trim()
+        ? 'City is required'
+        : city.trim().length > 80
+          ? 'City cannot exceed 80 characters'
+          : undefined,
+      governorate: !governorate.trim()
+        ? 'Governorate is required'
+        : governorate.trim().length > 40
+          ? 'Governorate cannot exceed 40 characters'
+          : undefined,
       phone:
         cleanedPhone && !isValidEgyptianPhone(cleanedPhone)
           ? 'Invalid phone number'
@@ -163,14 +182,6 @@ export function SignupForm({ onNavigateLogin, onSignupSuccess }: SignupFormProps
       password: validatePassword(password),
       confirmPassword: validateConfirmPassword(confirmPassword, password),
     };
-
-    const pwdInvalid = Boolean(nextErrors.password || nextErrors.confirmPassword);
-    if (pwdInvalid) {
-      nextErrors.password =
-        nextErrors.password ?? 'Complete all password requirements below';
-      nextErrors.confirmPassword =
-        nextErrors.confirmPassword ?? 'Passwords do not match';
-    }
 
     if (Object.values(nextErrors).some(Boolean)) {
       setErrors(nextErrors);
@@ -283,11 +294,18 @@ export function SignupForm({ onNavigateLogin, onSignupSuccess }: SignupFormProps
       const errBody = (await res.json().catch(() => ({}))) as {
         message?: string;
         detail?: string;
+        errors?: Record<string, string[] | string>;
       };
+      const firstValidationMsg = errBody.errors
+        ? Object.values(errBody.errors)
+            .flatMap((v) => (Array.isArray(v) ? v : [v]))
+            .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        : undefined;
       setErrors({
         form:
           errBody.message ||
           errBody.detail ||
+          firstValidationMsg ||
           'Unable to create your account right now. Please try again.',
       });
     } catch {

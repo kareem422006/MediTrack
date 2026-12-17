@@ -4,6 +4,7 @@ import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import {
   clearAuthSession,
   getAuthSession,
+  subscribeAuthSession,
   type AccountMode,
   type AuthSession,
 } from './features/auth/authSession';
@@ -81,6 +82,8 @@ export function App() {
   useEffect(() => {
     dismissBootLoader();
   }, []);
+
+  useEffect(() => subscribeAuthSession(setSession), []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -302,6 +305,35 @@ export function App() {
             )}
           </nav>
         </div>
+
+        {/* Compact mobile navigation row */}
+        <div className="flex items-center justify-center gap-5 border-t border-[var(--border-subtle)] px-4 py-2 text-xs font-semibold md:hidden">
+          {(
+            [
+              { path: '/', label: 'Home' },
+              { path: '/doctors', label: 'Doctors' },
+              { path: '/departments', label: 'Departments' },
+              { path: '/about', label: 'About' },
+            ] as const
+          ).map((item) => {
+            const active = route === item.path;
+            return (
+              <a
+                key={item.path}
+                href={item.path}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate(item.path);
+                }}
+                className={`py-0.5 no-underline ${
+                  active ? 'text-[var(--brand-deep)] underline underline-offset-4' : 'text-[var(--ink-muted)]'
+                }`}
+              >
+                {item.label}
+              </a>
+            );
+          })}
+        </div>
       </header>
 
       <main className="flex-1">
@@ -309,6 +341,7 @@ export function App() {
           (session ? (
             <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
               <DashboardPage
+                key={`${session.nationalId}:${session.loginAs}`}
                 session={session}
                 avatarUrl={avatarUrl}
                 uploadingAvatar={uploading}
@@ -375,6 +408,7 @@ export function App() {
           (session ? (
             <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
               <DashboardPage
+                key={`${session.nationalId}:${session.loginAs}`}
                 session={session}
                 avatarUrl={avatarUrl}
                 uploadingAvatar={uploading}
@@ -408,6 +442,7 @@ export function App() {
           <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
             {session ? (
               <DashboardPage
+                key={`${session.nationalId}:${session.loginAs}`}
                 session={session}
                 avatarUrl={avatarUrl}
                 uploadingAvatar={uploading}
@@ -419,9 +454,18 @@ export function App() {
               />
             ) : (
               <LoginForm
+                initialIdentifier={loginPrefillEmail}
                 onLoginSuccess={(newSession) => {
                   setSession(newSession);
                   navigate('/dashboard');
+                }}
+                onRequireConfirmEmail={(unconfirmedEmail, mode) => {
+                  setConfirmEmailTarget({ email: unconfirmedEmail, loginAs: mode });
+                  navigate('/confirm-email');
+                }}
+                onNavigateForgotPassword={(email) => {
+                  if (email) setResetEmail(email);
+                  navigate('/forgot-password');
                 }}
                 onNavigateSignup={() => navigate('/signup')}
               />
@@ -476,6 +520,10 @@ export function App() {
                 selectedDeptId={selectedDept?.id ?? null}
                 selectedDeptName={selectedDept?.name ?? null}
                 onClearDepartment={() => setSelectedDept(null)}
+                onClearSearch={() => {
+                  setSearchInput('');
+                  setAppliedSearch('');
+                }}
                 session={session}
                 onRequireLogin={() => navigate('/login')}
                 onBookedSuccess={() => navigate('/dashboard')}
@@ -633,6 +681,10 @@ export function App() {
                   selectedDeptId={selectedDept?.id ?? null}
                   selectedDeptName={selectedDept?.name ?? null}
                   onClearDepartment={() => setSelectedDept(null)}
+                  onClearSearch={() => {
+                    setSearchInput('');
+                    setAppliedSearch('');
+                  }}
                   session={session}
                   onRequireLogin={() => navigate('/login')}
                   onBookedSuccess={() => navigate('/dashboard')}

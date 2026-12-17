@@ -29,6 +29,7 @@ export interface DoctorsSectionProps {
   selectedDeptId?: number | null;
   selectedDeptName?: string | null;
   onClearDepartment?: () => void;
+  onClearSearch?: () => void;
   session?: AuthSession | null;
   onRequireLogin?: () => void;
   onBookedSuccess?: () => void;
@@ -39,6 +40,7 @@ export function DoctorsSection({
   selectedDeptId = null,
   selectedDeptName = null,
   onClearDepartment,
+  onClearSearch,
   session = null,
   onRequireLogin,
   onBookedSuccess,
@@ -256,6 +258,7 @@ export function DoctorsSection({
               key={doctor.nationalId}
               doctor={doctor}
               priority={index < 4}
+              session={session}
               onSelect={setActiveDoctor}
             />
           ))}
@@ -290,6 +293,7 @@ export function DoctorsSection({
             onClick={() => {
               setSelectedSpecialty('All');
               onClearDepartment?.();
+              onClearSearch?.();
               if (phase === 'empty') triggerReload();
             }}
             className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-card)] px-4 text-sm font-semibold text-[var(--ink-primary)] sm:min-h-10"

@@ -97,10 +97,10 @@ public record UpdatePatientContactRequest : IValidatableObject
     [EmailAddress, StringLength(100)]
     public string? Email { get; init; }
 
-    [StringLength(30)]
+    [StringLength(150)]
     public string? Street { get; init; }
 
-    [StringLength(20)]
+    [StringLength(80)]
     public string? City { get; init; }
 
     [StringLength(40)]
@@ -244,10 +244,10 @@ public record StaffUpdatePatientRequest : IValidatableObject
     [EmailAddress, StringLength(100)]
     public string? Email { get; init; }
 
-    [StringLength(30)]
+    [StringLength(150)]
     public string? Street { get; init; }
 
-    [StringLength(20)]
+    [StringLength(80)]
     public string? City { get; init; }
 
     [StringLength(40)]

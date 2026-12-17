@@ -14,6 +14,7 @@ using MediTrack.Features.OperatingRooms;
 using MediTrack.Features.Patients;
 using MediTrack.Features.Profile;
 using MediTrack.Features.ProfilePictures;
+using MediTrack.Features.Public;
 using MediTrack.Features.Reports;
 using MediTrack.Features.Staff;
 using MediTrack.Features.Statistics;
@@ -35,6 +36,7 @@ builder.Services.Configure<ProfilePictureSettings>(builder.Configuration.GetSect
 
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ProfilePictureService>();
+builder.Services.AddScoped<PublicCatalogService>();
 builder.Services.AddScoped<AccountGuardService>();
 builder.Services.AddScoped<ProfileService>();
 builder.Services.AddScoped<AdminEmployeeService>();

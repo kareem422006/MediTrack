@@ -95,6 +95,14 @@ public class AuthController(AuthService auth, IConfiguration config) : Controlle
         return Ok(new { message = "Logged out." });
     }
 
+    /// <summary>
+    /// Switches an authenticated dual-role user between Employee and Patient token modes in a single request.
+    /// </summary>
+    [Authorize]
+    [HttpPost("switch-mode")]
+    public async Task<IActionResult> SwitchMode(SwitchAccountModeRequest req, CancellationToken ct) =>
+        Map(await auth.SwitchModeAsync(User.Identity?.Name, req.LoginAs, ct), "Account mode switched.");
+
     [AllowAnonymous]
     [HttpPost("forgot-password")]
     public async Task<IActionResult> Forgot(EmailRequest req, CancellationToken ct)

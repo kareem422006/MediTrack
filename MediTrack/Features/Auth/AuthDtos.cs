@@ -235,3 +235,5 @@ public record ResetPasswordRequest(
     [Required, StringLength(100, MinimumLength = 8)] string NewPassword);
 
 public record RefreshRequest([Required] string RefreshToken);
+
+public record SwitchAccountModeRequest([Required] LoginAs? LoginAs);

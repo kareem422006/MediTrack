@@ -14,7 +14,9 @@ namespace MediTrack.Features.Doctors;
 [ApiController]
 [Authorize(Roles = MediTrackConstants.Roles.Doctor)]
 [Route("api/v1/doctor")]
-public class DoctorsController(DoctorService doctorService) : ApiControllerBase
+public class DoctorsController(
+    DoctorService doctorService,
+    DoctorClinicalService clinicalService) : ApiControllerBase
 {
     [HttpGet("profile")]
     public async Task<IActionResult> GetProfile(CancellationToken ct) =>
@@ -196,4 +198,58 @@ public class DoctorsController(DoctorService doctorService) : ApiControllerBase
         RescheduleSurgeryRequest req,
         CancellationToken ct) =>
         Map(await doctorService.RescheduleSurgeryAsync(CurrentNationalId, surgeryId, req, ct));
+
+    /// <summary>Returns monitored wearable telemetry readings for patients, optionally filtered to anomalies.</summary>
+    [HttpGet("telemetry")]
+    public async Task<IActionResult> GetMonitoredTelemetry(
+        [FromQuery] string? patientNationalId,
+        [FromQuery] long? deviceId,
+        [FromQuery] bool activeOnly = true,
+        [FromQuery] bool anomaliesOnly = false,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        [FromQuery] int maxReadingsPerPatient = 20,
+        CancellationToken ct = default) =>
+        Map(await clinicalService.GetMonitoredPatientsTelemetryAsync(
+            CurrentNationalId!, patientNationalId, deviceId, activeOnly, anomaliesOnly, from, to, maxReadingsPerPatient, ct));
+
+    /// <summary>Lists clinical alerts with optional status, severity, patient, and unacknowledged filters.</summary>
+    [HttpGet("alerts")]
+    public async Task<IActionResult> GetClinicalAlerts(
+        [FromQuery] string? status,
+        [FromQuery] string? severity,
+        [FromQuery] string? patientNationalId,
+        [FromQuery] bool unacknowledgedOnly = false,
+        CancellationToken ct = default) =>
+        Map(await clinicalService.GetClinicalAlertsAsync(
+            CurrentNationalId!, status, severity, patientNationalId, unacknowledgedOnly, ct));
+
+    /// <summary>Acknowledges a clinical alert as the reviewing doctor.</summary>
+    [HttpPost("alerts/{alertId}/acknowledge")]
+    public async Task<IActionResult> AcknowledgeAlert(string alertId, CancellationToken ct) =>
+        Map(await clinicalService.AcknowledgeAlertAsync(CurrentNationalId!, alertId, ct));
+
+    /// <summary>Updates a clinical alert's workflow status (e.g., Acknowledged, UnderReview, Escalated, Resolved, Dismissed).</summary>
+    [HttpPatch("alerts/{alertId}/status")]
+    public async Task<IActionResult> UpdateAlertStatus(
+        string alertId,
+        UpdateAlertStatusRequest req,
+        CancellationToken ct) =>
+        Map(await clinicalService.UpdateAlertStatusAsync(CurrentNationalId!, alertId, req, ct));
+
+    /// <summary>Initiates follow-up appointment (and optional medical record) from a clinical alert.</summary>
+    [HttpPost("alerts/{alertId}/follow-up")]
+    public async Task<IActionResult> InitiateFollowUpCare(
+        string alertId,
+        InitiateFollowUpCareRequest req,
+        CancellationToken ct) =>
+        Map(await clinicalService.InitiateFollowUpCareAsync(CurrentNationalId!, alertId, req, ct), StatusCodes.Status201Created);
+
+    /// <summary>Admits a patient directly from a clinical alert, linking an unlinked ambulance dispatch if available.</summary>
+    [HttpPost("alerts/{alertId}/admit")]
+    public async Task<IActionResult> InitiateEmergencyAdmission(
+        string alertId,
+        InitiateEmergencyAdmissionRequest req,
+        CancellationToken ct) =>
+        Map(await clinicalService.InitiateEmergencyAdmissionAsync(CurrentNationalId!, alertId, req, ct), StatusCodes.Status201Created);
 }

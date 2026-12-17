@@ -12,7 +12,8 @@ public record StatisticsCatalogItem(
     string Type,
     string Route,
     string Description,
-    string SuggestedWidget);
+    string SuggestedWidget,
+    IReadOnlyList<string> SupportedFilters);
 
 /// <summary>
 /// Generic name-count pair used inside managerial statistics breakdowns.

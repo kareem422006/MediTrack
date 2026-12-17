@@ -147,6 +147,29 @@ public class AuthService(
         return profileError ?? new(AuthError.None, await IssueTokensAsync(person.NationalId, loginAs, ct));
     }
 
+    /// <summary>
+    /// Issues a new access and refresh token pair for an already authenticated user switching between Employee and Patient modes.
+    /// </summary>
+    public async Task<AuthResult> SwitchModeAsync(string? nationalId, LoginAs? targetMode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(nationalId) || targetMode is null)
+            return new(AuthError.InvalidCredentials);
+
+        if (!await db.People.AnyAsync(p => p.NationalId == nationalId, ct))
+            return new(AuthError.InvalidCredentials);
+
+        var auth = await db.PersonAuths.FirstOrDefaultAsync(a => a.NationalId == nationalId, ct);
+        if (DomainHelpers.IsAccountDeactivated(auth))
+            return new(AuthError.Forbidden, Message: "This account has been deactivated.");
+
+        if (auth is null || !auth.EmailConfirmed)
+            return new(AuthError.EmailNotConfirmed);
+
+        var loginAs = targetMode.Value;
+        var profileError = await ValidateLoginProfileAsync(nationalId, loginAs, ct);
+        return profileError ?? new(AuthError.None, await IssueTokensAsync(nationalId, loginAs, ct));
+    }
+
     public async Task<AuthResult> RefreshAsync(RefreshRequest req, CancellationToken ct)
     {
         var validated = await jwt.ValidateRefreshTokenAsync(req.RefreshToken);
@@ -494,7 +517,12 @@ public class AuthService(
         {
             roles.Add("Employee");
             if (await db.Admins.AnyAsync(a => a.NationalId == nationalId, ct)) roles.Add(MediTrackConstants.Roles.Admin);
-            if (await db.Doctors.AnyAsync(d => d.NationalId == nationalId, ct)) roles.Add(MediTrackConstants.Roles.Doctor);
+            if (await db.Doctors.AnyAsync(d => d.NationalId == nationalId, ct))
+            {
+                roles.Add(MediTrackConstants.Roles.Doctor);
+                if (await db.Departments.AnyAsync(d => d.HeadNationalId == nationalId, ct))
+                    roles.Add(MediTrackConstants.Roles.DepartmentHead);
+            }
             var jobRole = await db.Staff.Where(s => s.NationalId == nationalId)
                 .Select(s => s.JobRole).FirstOrDefaultAsync(ct);
             if (jobRole is not null)

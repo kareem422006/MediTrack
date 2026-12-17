@@ -1,0 +1,16 @@
+@host = https://localhost:7190
+
+### 1. Public doctors list (no auth, expected 200)
+GET {{host}}/api/v1/public/doctors
+
+### 2. Public doctors filtered by specialty & search (no auth, expected 200)
+GET {{host}}/api/v1/public/doctors?specialization=Cardiology&search=Sara
+
+### 3. Public doctors invalid fee range minFee > maxFee (expected 400)
+GET {{host}}/api/v1/public/doctors?minFee=500&maxFee=100
+
+### 4. Public departments list (no auth, expected 200)
+GET {{host}}/api/v1/public/departments
+
+### 5. Public specialties showcase (no auth, expected 200)
+GET {{host}}/api/v1/public/specialties

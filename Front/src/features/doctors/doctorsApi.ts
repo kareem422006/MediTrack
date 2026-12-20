@@ -97,14 +97,34 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function fetchOnce(signal: AbortSignal): Promise<PublicDoctor[]> {
+export interface PublicDoctorsFilter {
+  minFee?: number;
+  maxFee?: number;
+}
+
+export function buildPublicDoctorsUrl(filters?: PublicDoctorsFilter): string {
+  const params = new URLSearchParams();
+  if (filters?.minFee !== undefined && Number.isFinite(filters.minFee)) {
+    params.set('minFee', String(Math.trunc(filters.minFee)));
+  }
+  if (filters?.maxFee !== undefined && Number.isFinite(filters.maxFee)) {
+    params.set('maxFee', String(Math.trunc(filters.maxFee)));
+  }
+  const qs = params.toString();
+  return qs ? `/api/v1/public/doctors?${qs}` : '/api/v1/public/doctors';
+}
+
+async function fetchOnce(
+  signal: AbortSignal,
+  filters?: PublicDoctorsFilter,
+): Promise<PublicDoctor[]> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const onParentAbort = () => controller.abort();
   signal.addEventListener('abort', onParentAbort, { once: true });
 
   try {
-    const res = await fetch('/api/v1/public/doctors', {
+    const res = await fetch(buildPublicDoctorsUrl(filters), {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
@@ -127,11 +147,14 @@ async function fetchOnce(signal: AbortSignal): Promise<PublicDoctor[]> {
  * Fetches public doctors with 10s timeout, runtime schema validation,
  * and 2 automatic retries on network/5xx errors (never 4xx).
  */
-export async function fetchPublicDoctors(signal: AbortSignal): Promise<PublicDoctor[]> {
+export async function fetchPublicDoctors(
+  signal: AbortSignal,
+  filters?: PublicDoctorsFilter,
+): Promise<PublicDoctor[]> {
   let attempt = 0;
   while (true) {
     try {
-      return await fetchOnce(signal);
+      return await fetchOnce(signal, filters);
     } catch (err) {
       if (signal.aborted || err instanceof NonRetryableHttpError) {
         throw err;

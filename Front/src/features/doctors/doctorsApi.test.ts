@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDoctorsResponse } from './doctorsApi';
+import { buildPublicDoctorsUrl, parseDoctorsResponse } from './doctorsApi';
 
 describe('doctorsApi schema validation', () => {
   it('accepts a valid PublicDoctorDto array', () => {
@@ -40,5 +40,13 @@ describe('doctorsApi schema validation', () => {
     expect(() =>
       parseDoctorsResponse([{ nationalId: '', fullName: 'Invalid' }]),
     ).toThrow();
+  });
+
+  it('builds public doctors URL with optional minFee and maxFee query params', () => {
+    expect(buildPublicDoctorsUrl()).toBe('/api/v1/public/doctors');
+    expect(buildPublicDoctorsUrl({ minFee: 200 })).toBe('/api/v1/public/doctors?minFee=200');
+    expect(buildPublicDoctorsUrl({ minFee: 200, maxFee: 500 })).toBe(
+      '/api/v1/public/doctors?minFee=200&maxFee=500',
+    );
   });
 });

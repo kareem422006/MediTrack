@@ -30,7 +30,11 @@ public class PatientService(AppDbContext db)
         if (minFee.HasValue && maxFee.HasValue && minFee.Value > maxFee.Value)
             return ServiceResult<IReadOnlyList<PatientDoctorSearchItemDto>>.ValidationFailed("minFee cannot exceed maxFee.");
 
-        var query = db.Doctors.AsNoTracking();
+        var query = db.Doctors
+            .AsNoTracking()
+            .Where(d => d.National.National.PersonAuth == null
+                || d.National.National.PersonAuth.PasswordHash != null
+                || d.National.National.PersonAuth.EmailConfirmed);
 
         if (!string.IsNullOrWhiteSpace(specialization))
         {
@@ -132,12 +136,16 @@ public class PatientService(AppDbContext db)
                 d.National.National.LastName,
                 d.Specialization,
                 d.ConsultationFee,
-                DeptName = d.National.Dept != null ? d.National.Dept.DeptName : null
+                DeptName = d.National.Dept != null ? d.National.Dept.DeptName : null,
+                PersonAuth = d.National.National.PersonAuth
             })
             .FirstOrDefaultAsync(ct);
 
         if (doctorInfo is null)
             return ServiceResult<PatientAppointmentDto>.NotFound("Doctor not found.");
+
+        if (DomainHelpers.IsAccountDeactivated(doctorInfo.PersonAuth))
+            return ServiceResult<PatientAppointmentDto>.ValidationFailed("Selected doctor account is deactivated.");
 
         var result = await ClinicalQueryHelpers.BookAppointmentCoreAsync(
             db,

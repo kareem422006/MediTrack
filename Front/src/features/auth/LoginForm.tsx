@@ -93,6 +93,13 @@ export function LoginForm({
       const rawMsg = errData.message || errData.detail || '';
       const lowerMsg = rawMsg.toLowerCase();
 
+      if (res.status >= 500) {
+        setErrors({
+          form: rawMsg || 'Service temporarily unavailable. Please try again later.',
+        });
+        return;
+      }
+
       const isUnconfirmed =
         lowerMsg.includes('confirm') ||
         lowerMsg.includes('verify') ||

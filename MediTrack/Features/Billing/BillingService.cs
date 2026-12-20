@@ -162,6 +162,13 @@ public class BillingService(AppDbContext db)
         if (!await db.Staff.AnyAsync(s => s.NationalId == staffNationalId, ct))
             return ServiceResult<InvoiceDto>.Forbidden("Only valid staff members can generate invoices.");
 
+        if (req.FromDate.HasValue && req.ToDate.HasValue && req.FromDate.Value.Date > req.ToDate.Value.Date)
+            return ServiceResult<InvoiceDto>.ValidationFailed("fromDate cannot be after toDate.");
+
+        DateTime? effectiveToDate = req.ToDate;
+        if (effectiveToDate.HasValue && effectiveToDate.Value.TimeOfDay == TimeSpan.Zero)
+            effectiveToDate = effectiveToDate.Value.Date.AddDays(1).AddMilliseconds(-3);
+
         string generatedInvoiceId;
         try
         {
@@ -179,7 +186,7 @@ public class BillingService(AppDbContext db)
                 cmd.Parameters.Add(new SqlParameter("@PatientNationalId", SqlDbType.VarChar, 20) { Value = req.PatientNationalId.Trim() });
                 cmd.Parameters.Add(new SqlParameter("@CreatedBy", SqlDbType.VarChar, 20) { Value = staffNationalId });
                 cmd.Parameters.Add(new SqlParameter("@FromDate", SqlDbType.DateTime) { Value = (object?)req.FromDate ?? DBNull.Value });
-                cmd.Parameters.Add(new SqlParameter("@ToDate", SqlDbType.DateTime) { Value = (object?)req.ToDate ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@ToDate", SqlDbType.DateTime) { Value = (object?)effectiveToDate ?? DBNull.Value });
                 cmd.Parameters.Add(new SqlParameter("@AdmissionDailyRate", SqlDbType.Decimal) { Precision = 10, Scale = 2, Value = req.AdmissionDailyRate });
                 cmd.Parameters.Add(new SqlParameter("@SurgeryBaseFee", SqlDbType.Decimal) { Precision = 10, Scale = 2, Value = req.SurgeryBaseFee });
 

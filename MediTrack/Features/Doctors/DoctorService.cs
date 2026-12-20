@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using MediTrack.Common.Constants;
 using MediTrack.Common.Dtos;
 using MediTrack.Common.Helpers;
@@ -7,7 +8,9 @@ using MediTrack.Data;
 using MediTrack.Data.Entities;
 using MediTrack.Features.Appointments;
 using MediTrack.Features.Auth;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace MediTrack.Features.Doctors;
 
@@ -518,6 +521,171 @@ public class DoctorService(AppDbContext db, PasswordService passwords)
         appt.ApptStatus = normalizedStatus;
         await db.SaveChangesAsync(ct);
         return ServiceResult.Ok($"Appointment status updated to {normalizedStatus}.");
+    }
+
+    public async Task<ServiceResult<CompleteConsultationResponse>> CompleteConsultationAsync(
+        string? doctorNationalId,
+        CompleteConsultationRequest req,
+        CancellationToken ct)
+    {
+        var doctorCheck = await EnsureDoctorAsync(doctorNationalId, ct);
+        if (doctorCheck is not null)
+            return ServiceResult<CompleteConsultationResponse>.FromError(doctorCheck);
+
+        var symptoms = NormalizeSymptoms(req.Symptoms);
+        var symptomsJson = symptoms.Count > 0 ? JsonSerializer.Serialize(symptoms) : null;
+
+        var testIdsJson = req.TestOrders is { Count: > 0 }
+            ? JsonSerializer.Serialize(req.TestOrders.Select(t => t.TestId.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
+            : null;
+
+        var prescriptionsJson = req.Prescriptions is { Count: > 0 }
+            ? JsonSerializer.Serialize(req.Prescriptions.Select(p => new
+            {
+                medicationName = p.MedicationName.Trim(),
+                dosage = p.Dosage,
+                frequency = p.Frequency.Trim(),
+                duration = p.Duration.Trim(),
+                quantity = p.Quantity
+            }))
+            : null;
+
+        try
+        {
+            var conn = db.Database.GetDbConnection();
+            var shouldClose = conn.State != ConnectionState.Open;
+            if (shouldClose)
+                await db.Database.OpenConnectionAsync(ct);
+
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                cmd.CommandText = "dbo.sp_CompleteConsultation";
+                cmd.CommandType = CommandType.StoredProcedure;
+
+                cmd.Parameters.Add(new SqlParameter("@AppointmentId", SqlDbType.BigInt) { Value = req.AppointmentId });
+                cmd.Parameters.Add(new SqlParameter("@Diagnosis", SqlDbType.VarChar, 500) { Value = req.Diagnosis.Trim() });
+                cmd.Parameters.Add(new SqlParameter("@Notes", SqlDbType.VarChar, 500) { Value = (object?)DomainHelpers.TrimOrNull(req.Notes) ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@DoctorNationalId", SqlDbType.VarChar, 20) { Value = doctorNationalId! });
+                cmd.Parameters.Add(new SqlParameter("@RecordDate", SqlDbType.DateTime) { Value = (object?)req.RecordDate ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@SymptomsJson", SqlDbType.NVarChar, -1) { Value = (object?)symptomsJson ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@TestIdsJson", SqlDbType.NVarChar, -1) { Value = (object?)testIdsJson ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@PrescriptionsJson", SqlDbType.NVarChar, -1) { Value = (object?)prescriptionsJson ?? DBNull.Value });
+
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct))
+                {
+                    return ServiceResult<CompleteConsultationResponse>.ValidationFailed(
+                        "Stored procedure did not return consultation completion output.");
+                }
+
+                var appointmentId = reader.GetInt64(reader.GetOrdinal("AppointmentId"));
+                var apptStatus = reader.GetString(reader.GetOrdinal("ApptStatus"));
+                var recordId = reader.GetString(reader.GetOrdinal("RecordId"));
+                var patientNationalId = reader.GetString(reader.GetOrdinal("PatientNationalId"));
+                var docId = reader.GetString(reader.GetOrdinal("DoctorNationalId"));
+                var recordDate = reader.GetDateTime(reader.GetOrdinal("RecordDate"));
+                var diagnosis = reader.GetString(reader.GetOrdinal("Diagnosis"));
+
+                var rawOrders = new List<(string OrderNo, string RecordId, string TestId, string TestName, string OrderStatus, DateTime OrderDate)>();
+                if (await reader.NextResultAsync(ct))
+                {
+                    while (await reader.ReadAsync(ct))
+                    {
+                        rawOrders.Add((
+                            reader.GetString(reader.GetOrdinal("OrderNo")),
+                            reader.GetString(reader.GetOrdinal("RecordId")),
+                            reader.GetString(reader.GetOrdinal("TestId")),
+                            reader.GetString(reader.GetOrdinal("TestName")),
+                            reader.GetString(reader.GetOrdinal("OrderStatus")),
+                            reader.GetDateTime(reader.GetOrdinal("OrderDate"))));
+                    }
+                }
+
+                var prescriptions = new List<DoctorPrescriptionDto>();
+                if (await reader.NextResultAsync(ct))
+                {
+                    while (await reader.ReadAsync(ct))
+                    {
+                        prescriptions.Add(new DoctorPrescriptionDto(
+                            reader.GetString(reader.GetOrdinal("PrescriptionNo")),
+                            reader.GetString(reader.GetOrdinal("RecordId")),
+                            reader.GetString(reader.GetOrdinal("MedicationName")),
+                            Convert.ToDouble(reader.GetValue(reader.GetOrdinal("Dosage"))),
+                            reader.GetString(reader.GetOrdinal("Frequency")),
+                            reader.GetString(reader.GetOrdinal("Duration")),
+                            reader.GetInt32(reader.GetOrdinal("Quantity")),
+                            reader.GetString(reader.GetOrdinal("RxStatus")),
+                            null,
+                            null));
+                    }
+                }
+
+                await reader.DisposeAsync();
+
+                var testMetaMap = rawOrders.Count > 0
+                    ? await db.DiagnosticTests.AsNoTracking()
+                        .Where(t => rawOrders.Select(o => o.TestId).Contains(t.TestId))
+                        .ToDictionaryAsync(t => t.TestId, t => new { t.Category, t.SampleType, t.NormalRange }, ct)
+                    : [];
+
+                var testOrders = rawOrders
+                    .Select(o =>
+                    {
+                        testMetaMap.TryGetValue(o.TestId, out var meta);
+                        return new TestOrderResultDto(
+                            o.OrderNo,
+                            o.RecordId,
+                            o.TestId,
+                            o.TestName,
+                            meta?.Category ?? string.Empty,
+                            meta?.SampleType ?? string.Empty,
+                            meta?.NormalRange ?? string.Empty,
+                            o.OrderStatus,
+                            o.OrderDate,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null);
+                    })
+                    .ToList();
+
+                var medicalRecord = new MedicalRecordResponse(
+                    recordId,
+                    patientNationalId,
+                    docId,
+                    recordDate,
+                    recordDate,
+                    diagnosis,
+                    DomainHelpers.TrimOrNull(req.Notes),
+                    symptoms);
+
+                return ServiceResult<CompleteConsultationResponse>.Ok(new CompleteConsultationResponse(
+                    appointmentId,
+                    apptStatus,
+                    medicalRecord,
+                    testOrders,
+                    prescriptions));
+            }
+            finally
+            {
+                if (shouldClose)
+                    await db.Database.CloseConnectionAsync();
+            }
+        }
+        catch (SqlException ex) when (ex.Number is >= 50050 and <= 50062)
+        {
+            var err = ex.Number switch
+            {
+                50058 => ServiceError.NotFound,
+                50059 => ServiceError.Forbidden,
+                50061 => ServiceError.Conflict,
+                _ => ServiceError.ValidationFailed
+            };
+            return ServiceResult<CompleteConsultationResponse>.Fail(err, ex.Message);
+        }
     }
 
     public async Task<ServiceResult<IReadOnlyList<PatientSearchItemDto>>> SearchPatientsAsync(
@@ -1368,7 +1536,11 @@ public class DoctorService(AppDbContext db, PasswordService passwords)
         if (dischargeDate < admissionDay)
             return ServiceResult<AdmissionDto>.ValidationFailed("Discharge date cannot be earlier than the admission date.");
 
-        admission.DischargeDate = dischargeDate.ToDateTime(TimeOnly.MinValue);
+        var nowUtc = DateTime.UtcNow;
+        var minSameDayDischarge = admission.AdmissionDate.AddSeconds(1);
+        admission.DischargeDate = dischargeDate == admissionDay
+            ? (nowUtc >= minSameDayDischarge ? nowUtc : minSameDayDischarge)
+            : dischargeDate.ToDateTime(TimeOnly.MinValue);
         admission.AdmissionStatus = MediTrackConstants.AdmissionStatus.Discharged;
 
         await db.SaveChangesAsync(ct);

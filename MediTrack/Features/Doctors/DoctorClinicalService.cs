@@ -231,6 +231,27 @@ public class DoctorClinicalService(AppDbContext db)
             return ServiceResult<FollowUpCareResultDto>.NotFound("Clinical alert not found.");
 
         var now = DateTime.UtcNow;
+        var apptDate = req.AppointmentDate ?? DateOnly.FromDateTime(now.AddDays(1));
+        var apptTime = req.AppointmentTime ?? new TimeOnly(10, 0);
+
+        var doctorConflict = await db.Appointments.AnyAsync(a =>
+            a.DoctorNationalId == doctorNationalId &&
+            a.AppointmentDate == apptDate &&
+            a.AppointmentTime == apptTime &&
+            a.ApptStatus != MediTrackConstants.AppointmentStatus.Cancelled &&
+            a.ApptStatus != MediTrackConstants.AppointmentStatus.Canceled, ct);
+        if (doctorConflict)
+            return ServiceResult<FollowUpCareResultDto>.Conflict("Doctor already has an appointment at the requested date and time.");
+
+        var patientConflict = await db.Appointments.AnyAsync(a =>
+            a.PatientNationalId == alert.PatientNationalId &&
+            a.AppointmentDate == apptDate &&
+            a.AppointmentTime == apptTime &&
+            a.ApptStatus != MediTrackConstants.AppointmentStatus.Cancelled &&
+            a.ApptStatus != MediTrackConstants.AppointmentStatus.Canceled, ct);
+        if (patientConflict)
+            return ServiceResult<FollowUpCareResultDto>.Conflict("Patient already has an appointment at the requested date and time.");
+
         var nextApptId = (await db.Appointments.MaxAsync(a => (long?)a.AppointmentId, ct) ?? 0) + 1;
 
         var appointment = new Appointment
@@ -238,8 +259,8 @@ public class DoctorClinicalService(AppDbContext db)
             AppointmentId = nextApptId,
             PatientNationalId = alert.PatientNationalId,
             DoctorNationalId = doctorNationalId,
-            AppointmentDate = req.AppointmentDate ?? DateOnly.FromDateTime(now.AddDays(1)),
-            AppointmentTime = req.AppointmentTime ?? new TimeOnly(10, 0),
+            AppointmentDate = apptDate,
+            AppointmentTime = apptTime,
             ApptStatus = MediTrackConstants.AppointmentStatus.Scheduled,
             Reason = req.Reason.Trim()
         };
@@ -289,6 +310,17 @@ public class DoctorClinicalService(AppDbContext db)
 
         if (alert is null)
             return ServiceResult<EmergencyAdmissionResultDto>.NotFound("Clinical alert not found.");
+
+        if (req.RoomBedNo.HasValue)
+        {
+            var bedOccupied = await db.Admissions.AnyAsync(a =>
+                a.RoomBedNo == req.RoomBedNo.Value &&
+                a.DischargeDate == null &&
+                a.AdmissionStatus != MediTrackConstants.AdmissionStatus.Discharged &&
+                a.AdmissionStatus != MediTrackConstants.AdmissionStatus.Cancelled, ct);
+            if (bedOccupied)
+                return ServiceResult<EmergencyAdmissionResultDto>.Conflict($"Room/bed {req.RoomBedNo.Value} is currently occupied.");
+        }
 
         long? dispatchId = null;
         if (req.LinkDispatchIfAvailable &&

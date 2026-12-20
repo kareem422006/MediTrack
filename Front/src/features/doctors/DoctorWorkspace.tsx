@@ -1,123 +1,34 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { extractApiError, fetchWithAuth } from '../auth/authSession';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { extractApiError, fetchWithAuth, unwrapApiData } from '../auth/authSession';
+import {
+  DoctorAlertsPanel,
+  DoctorInpatientPanel,
+} from './DoctorInpatientAndAlertsPanels';
+import {
+  DoctorPatientsPanel,
+  DoctorTelemetryPanel,
+} from './DoctorPatientsAndTelemetryPanels';
+import {
+  DepartmentHeadPanel,
+  DoctorProfilePanel,
+} from './DoctorProfileAndHeadPanels';
+import {
+  normalizeTimeWithSeconds,
+  todayIso,
+  type CompleteConsultationResponse,
+  type DiagnosticTestCatalogItem,
+  type DoctorAdmissionItem,
+  type DoctorAppointmentItem,
+  type DoctorSurgeryItem,
+  type DoctorTab,
+  type PatientClinicalDetail,
+  type PatientSearchItem,
+  type TestOrderResultDto,
+  type VitalSignsHistoryResponse,
+} from './doctorWorkspaceTypes';
 
 export interface DoctorWorkspaceProps {
   accessToken: string;
-}
-
-type DoctorTab = 'appointments' | 'patients' | 'alerts' | 'inpatient';
-
-interface DoctorAppointmentItem {
-  appointmentId: number;
-  appointmentDate: string;
-  appointmentTime: string;
-  apptStatus: string;
-  reason: string;
-  isUpcoming: boolean;
-  patient: {
-    nationalId: string;
-    fullName: string;
-    age: number;
-    gender: string;
-    bloodType?: string | null;
-    phoneNumbers?: string[];
-  };
-}
-
-interface PatientSearchItem {
-  nationalId: string;
-  fullName: string;
-  age: number;
-  gender: string;
-  bloodType?: string | null;
-  allergies?: string[];
-  emergencyContactName?: string | null;
-  emergencyContactPhone?: string | null;
-}
-
-interface ClinicalHistoryRecord {
-  recordId: string;
-  recordDate: string;
-  diagnosis: string;
-  notes?: string | null;
-  symptoms: string[];
-  doctorName: string;
-  testOrders: Array<{
-    orderNo: string;
-    testName: string;
-    orderStatus: string;
-    resultValue?: string | null;
-  }>;
-  prescriptions: Array<{
-    prescriptionNo: string;
-    medicationName: string;
-    dosage: number;
-    frequency: string;
-    duration: string;
-    quantity: number;
-    rxStatus: string;
-  }>;
-}
-
-interface PatientClinicalDetail {
-  nationalId: string;
-  fullName: string;
-  age: number;
-  gender: string;
-  bloodType?: string | null;
-  allergies: string[];
-  insuranceCompanyName?: string | null;
-  medicalRecords: ClinicalHistoryRecord[];
-}
-
-interface DiagnosticTestCatalogItem {
-  testId: string;
-  testName: string;
-  category: string;
-  sampleType: string;
-  normalRange: string;
-  price: number;
-}
-
-interface ClinicalAlertItem {
-  alertId: string;
-  alertStatus: string;
-  severityLevel: string;
-  alertType: string;
-  triggeredAt: string;
-  ackTime?: string | null;
-  reviewedByDoctorName?: string | null;
-  patientNationalId: string;
-  patientName: string;
-  heartRateBpm?: number | null;
-  spO2Percentage?: number | null;
-  ecgRhythm?: string | null;
-  anomalyScore: number;
-}
-
-interface DoctorAdmissionItem {
-  admissionId: string;
-  patientNationalId: string;
-  patientName: string;
-  admissionDate: string;
-  dischargeDate?: string | null;
-  lengthOfStayDays: number;
-  roomBedNo?: number | null;
-  admissionStatus: string;
-  reason: string;
-}
-
-interface DoctorSurgeryItem {
-  surgeryId: number;
-  procedureName: string;
-  surgeryDate: string;
-  startTime: string;
-  endTime: string;
-  surgeryStatus: string;
-  patientNationalId: string;
-  patientName: string;
-  orId: number;
-  orName: string;
 }
 
 const APPOINTMENT_STATUSES = [
@@ -128,42 +39,38 @@ const APPOINTMENT_STATUSES = [
   'No-Show',
 ] as const;
 
-const ALERT_STATUSES = [
-  'Open',
-  'Acknowledged',
-  'UnderReview',
-  'Escalated',
-  'Resolved',
-  'Dismissed',
-] as const;
+const CONSULT_RX_STATUSES = ['Active', 'Ready', 'On Hold'] as const;
 
-const SURGERY_STATUSES = [
-  'Scheduled',
-  'In Progress',
-  'Completed',
-  'Cancelled',
-] as const;
+interface ConsultationTestOrderDraft {
+  testId: string;
+  orderDate: string;
+}
 
-function todayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+interface ConsultationPrescriptionDraft {
+  medicationName: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  quantity: string;
+  rxStatus: string;
 }
 
 export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
   const [tab, setTab] = useState<DoctorTab>('appointments');
   const [apptScope, setApptScope] = useState<'all' | 'upcoming' | 'past'>('all');
   const [patientSearch, setPatientSearch] = useState('');
+  const [telemetryPatientFilter, setTelemetryPatientFilter] = useState('');
+  const [activeOnlyAdmissions, setActiveOnlyAdmissions] = useState(false);
+  const [surgeryStatusFilter, setSurgeryStatusFilter] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [appointments, setAppointments] = useState<DoctorAppointmentItem[]>([]);
   const [patients, setPatients] = useState<PatientSearchItem[]>([]);
   const [selectedPatient, setSelectedPatient] = useState<PatientClinicalDetail | null>(null);
+  const [vitalSignsData, setVitalSignsData] = useState<VitalSignsHistoryResponse | null>(null);
+  const [patientTestResults, setPatientTestResults] = useState<TestOrderResultDto[]>([]);
   const [loadingPatientDetail, setLoadingPatientDetail] = useState(false);
   const [testCatalog, setTestCatalog] = useState<DiagnosticTestCatalogItem[]>([]);
-  const [alerts, setAlerts] = useState<ClinicalAlertItem[]>([]);
   const [admissions, setAdmissions] = useState<DoctorAdmissionItem[]>([]);
   const [surgeries, setSurgeries] = useState<DoctorSurgeryItem[]>([]);
 
@@ -178,38 +85,35 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
   const [fuTime, setFuTime] = useState('10:00');
   const [fuReason, setFuReason] = useState('');
   const [fuSaving, setFuSaving] = useState(false);
+  const [fuModalErr, setFuModalErr] = useState<string | null>(null);
 
-  // New medical record form
-  const [recDiagnosis, setRecDiagnosis] = useState('');
-  const [recNotes, setRecNotes] = useState('');
-  const [recSymptoms, setRecSymptoms] = useState('');
-  const [recSaving, setRecSaving] = useState(false);
+  // Reschedule appointment modal
+  const [rescheduleAppt, setRescheduleAppt] = useState<DoctorAppointmentItem | null>(null);
+  const [reschedDate, setReschedDate] = useState(todayIso);
+  const [reschedTime, setReschedTime] = useState('10:00');
+  const [reschedReason, setReschedReason] = useState('');
+  const [reschedSaving, setReschedSaving] = useState(false);
+  const [reschedModalErr, setReschedModalErr] = useState<string | null>(null);
 
-  // Order diagnostic test for a record
-  const [testOrderRecordId, setTestOrderRecordId] = useState<string | null>(null);
-  const [selectedTestId, setSelectedTestId] = useState('');
-  const [orderingTest, setOrderingTest] = useState(false);
+  // Complete consultation modal (Complex SP #2)
+  const [consultAppt, setConsultAppt] = useState<DoctorAppointmentItem | null>(null);
+  const [consultRecordDate, setConsultRecordDate] = useState('');
+  const [consultDiagnosis, setConsultDiagnosis] = useState('');
+  const [consultSymptoms, setConsultSymptoms] = useState('');
+  const [consultNotes, setConsultNotes] = useState('');
+  const [consultTestOrders, setConsultTestOrders] = useState<ConsultationTestOrderDraft[]>([]);
+  const [consultPrescriptions, setConsultPrescriptions] = useState<ConsultationPrescriptionDraft[]>(
+    [],
+  );
+  const [consultSaving, setConsultSaving] = useState(false);
+  const [consultModalErr, setConsultModalErr] = useState<string | null>(null);
 
-  // Write prescription for a record
-  const [rxRecordId, setRxRecordId] = useState<string | null>(null);
-  const [rxMedName, setRxMedName] = useState('');
-  const [rxDosage, setRxDosage] = useState('500');
-  const [rxFrequency, setRxFrequency] = useState('Twice daily');
-  const [rxDuration, setRxDuration] = useState('7 days');
-  const [rxQuantity, setRxQuantity] = useState('14');
-  const [rxSaving, setRxSaving] = useState(false);
+  const requestKey = `${tab}|${apptScope}|${patientSearch.trim()}|${activeOnlyAdmissions}|${surgeryStatusFilter}|${refreshTick}`;
+  const loading =
+    (tab === 'appointments' || tab === 'patients' || tab === 'inpatient') &&
+    fetchedKey !== requestKey;
 
-  // New admission modal
-  const [showAdmitModal, setShowAdmitModal] = useState(false);
-  const [admitPatientId, setAdmitPatientId] = useState('');
-  const [admitBedNo, setAdmitBedNo] = useState('');
-  const [admitReason, setAdmitReason] = useState('');
-  const [admitSaving, setAdmitSaving] = useState(false);
-
-  const requestKey = `${tab}|${apptScope}|${patientSearch.trim()}|${refreshTick}`;
-  const loading = fetchedKey !== requestKey;
-
-  const triggerReload = () => setRefreshTick((t) => t + 1);
+  const triggerReload = useCallback(() => setRefreshTick((t) => t + 1), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -218,14 +122,29 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
       try {
         if (tab === 'appointments') {
           const qs = apptScope === 'all' ? '' : `?scope=${encodeURIComponent(apptScope)}`;
-          const res = await fetchWithAuth(
-            `/api/v1/doctor/appointments${qs}`,
-            { signal: controller.signal },
-            accessToken,
-          );
-          if (res.ok && !controller.signal.aborted) {
-            const data = (await res.json()) as DoctorAppointmentItem[];
+          const [apptRes, catRes] = await Promise.all([
+            fetchWithAuth(
+              `/api/v1/doctor/appointments${qs}`,
+              { signal: controller.signal },
+              accessToken,
+            ),
+            testCatalog.length === 0
+              ? fetchWithAuth(
+                  '/api/v1/doctor/diagnostic-tests',
+                  { signal: controller.signal },
+                  accessToken,
+                )
+              : Promise.resolve(null),
+          ]);
+          if (apptRes.ok && !controller.signal.aborted) {
+            const data = unwrapApiData<DoctorAppointmentItem[]>(await apptRes.json());
             setAppointments(Array.isArray(data) ? data : []);
+          } else if (!controller.signal.aborted) {
+            setErrorMsg(await extractApiError(apptRes, 'Unable to load appointments.'));
+          }
+          if (catRes && catRes.ok && !controller.signal.aborted) {
+            const tests = unwrapApiData<DiagnosticTestCatalogItem[]>(await catRes.json());
+            setTestCatalog(Array.isArray(tests) ? tests : []);
           }
         } else if (tab === 'patients') {
           const qs = patientSearch.trim()
@@ -236,35 +155,43 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
             fetchWithAuth('/api/v1/doctor/diagnostic-tests', { signal: controller.signal }, accessToken),
           ]);
           if (patRes.ok && !controller.signal.aborted) {
-            const data = (await patRes.json()) as PatientSearchItem[];
+            const data = unwrapApiData<PatientSearchItem[]>(await patRes.json());
             setPatients(Array.isArray(data) ? data : []);
+          } else if (!controller.signal.aborted) {
+            setErrorMsg(await extractApiError(patRes, 'Unable to load patients.'));
           }
           if (catRes.ok && !controller.signal.aborted) {
-            const tests = (await catRes.json()) as DiagnosticTestCatalogItem[];
+            const tests = unwrapApiData<DiagnosticTestCatalogItem[]>(await catRes.json());
             setTestCatalog(Array.isArray(tests) ? tests : []);
           }
-        } else if (tab === 'alerts') {
-          const res = await fetchWithAuth(
-            '/api/v1/doctor/alerts',
-            { signal: controller.signal },
-            accessToken,
-          );
-          if (res.ok && !controller.signal.aborted) {
-            const data = (await res.json()) as ClinicalAlertItem[];
-            setAlerts(Array.isArray(data) ? data : []);
-          }
         } else if (tab === 'inpatient') {
+          const admQs = activeOnlyAdmissions ? '?activeOnly=true' : '';
+          const surgQs = surgeryStatusFilter
+            ? `?status=${encodeURIComponent(surgeryStatusFilter)}`
+            : '';
           const [admRes, surgRes] = await Promise.all([
-            fetchWithAuth('/api/v1/doctor/admissions', { signal: controller.signal }, accessToken),
-            fetchWithAuth('/api/v1/doctor/surgeries', { signal: controller.signal }, accessToken),
+            fetchWithAuth(
+              `/api/v1/doctor/admissions${admQs}`,
+              { signal: controller.signal },
+              accessToken,
+            ),
+            fetchWithAuth(
+              `/api/v1/doctor/surgeries${surgQs}`,
+              { signal: controller.signal },
+              accessToken,
+            ),
           ]);
           if (admRes.ok && !controller.signal.aborted) {
-            const data = (await admRes.json()) as DoctorAdmissionItem[];
+            const data = unwrapApiData<DoctorAdmissionItem[]>(await admRes.json());
             setAdmissions(Array.isArray(data) ? data : []);
+          } else if (!controller.signal.aborted) {
+            setErrorMsg(await extractApiError(admRes, 'Unable to load admissions.'));
           }
           if (surgRes.ok && !controller.signal.aborted) {
-            const data = (await surgRes.json()) as DoctorSurgeryItem[];
+            const data = unwrapApiData<DoctorSurgeryItem[]>(await surgRes.json());
             setSurgeries(Array.isArray(data) ? data : []);
+          } else if (!controller.signal.aborted) {
+            setErrorMsg(await extractApiError(surgRes, 'Unable to load surgeries.'));
           }
         }
       } catch {
@@ -277,28 +204,52 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
     })();
 
     return () => controller.abort();
-  }, [accessToken, apptScope, patientSearch, requestKey, tab]);
+  }, [
+    accessToken,
+    activeOnlyAdmissions,
+    apptScope,
+    patientSearch,
+    requestKey,
+    surgeryStatusFilter,
+    tab,
+    testCatalog.length,
+  ]);
 
-  const loadPatientDetail = async (nationalId: string) => {
-    setLoadingPatientDetail(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/patients/${encodeURIComponent(nationalId)}`,
-        {},
-        accessToken,
-      );
-      if (res.ok) {
-        setSelectedPatient((await res.json()) as PatientClinicalDetail);
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to load patient clinical chart.'));
+  const loadPatientDetail = useCallback(
+    async (nationalId: string) => {
+      setLoadingPatientDetail(true);
+      setErrorMsg(null);
+      try {
+        const encoded = encodeURIComponent(nationalId);
+        const [profileRes, vitalsRes, resultsRes] = await Promise.all([
+          fetchWithAuth(`/api/v1/doctor/patients/${encoded}`, {}, accessToken),
+          fetchWithAuth(`/api/v1/doctor/patients/${encoded}/vital-signs`, {}, accessToken),
+          fetchWithAuth(`/api/v1/doctor/patients/${encoded}/test-results`, {}, accessToken),
+        ]);
+        if (profileRes.ok) {
+          setSelectedPatient(unwrapApiData<PatientClinicalDetail>(await profileRes.json()));
+        } else {
+          setErrorMsg(await extractApiError(profileRes, 'Unable to load patient clinical chart.'));
+        }
+        if (vitalsRes.ok) {
+          setVitalSignsData(unwrapApiData<VitalSignsHistoryResponse>(await vitalsRes.json()));
+        } else {
+          setVitalSignsData(null);
+        }
+        if (resultsRes.ok) {
+          const results = unwrapApiData<TestOrderResultDto[]>(await resultsRes.json());
+          setPatientTestResults(Array.isArray(results) ? results : []);
+        } else {
+          setPatientTestResults([]);
+        }
+      } catch {
+        setErrorMsg('Connection interrupted while loading patient chart.');
+      } finally {
+        setLoadingPatientDetail(false);
       }
-    } catch {
-      setErrorMsg('Connection interrupted while loading patient chart.');
-    } finally {
-      setLoadingPatientDetail(false);
-    }
-  };
+    },
+    [accessToken],
+  );
 
   const handleAppointmentStatus = async (appointmentId: number, status: string) => {
     setStatusMsg(null);
@@ -327,17 +278,17 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
   const handleBookFollowUp = async (e: FormEvent) => {
     e.preventDefault();
     if (fuSaving) return;
+    setFuModalErr(null);
     setStatusMsg(null);
     setErrorMsg(null);
 
     if (!fuPatientId.trim() || !fuDate || !fuTime || !fuReason.trim()) {
-      setErrorMsg('Patient National ID, date, time, and reason are required.');
+      setFuModalErr('Patient National ID, date, time, and reason are required.');
       return;
     }
 
     setFuSaving(true);
     try {
-      const normalizedTime = fuTime.length === 5 ? `${fuTime}:00` : fuTime;
       const res = await fetchWithAuth(
         '/api/v1/doctor/appointments',
         {
@@ -346,7 +297,7 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
           body: JSON.stringify({
             patientNationalId: fuPatientId.trim(),
             appointmentDate: fuDate,
-            appointmentTime: normalizedTime,
+            appointmentTime: normalizeTimeWithSeconds(fuTime),
             reason: fuReason.trim(),
           }),
         },
@@ -358,277 +309,189 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
         setStatusMsg('Follow-up appointment booked.');
         triggerReload();
       } else {
-        setErrorMsg(await extractApiError(res, 'Unable to book follow-up appointment.'));
+        setFuModalErr(await extractApiError(res, 'Unable to book follow-up appointment.'));
       }
     } catch {
-      setErrorMsg('Connection interrupted.');
+      setFuModalErr('Connection interrupted.');
     } finally {
       setFuSaving(false);
     }
   };
 
-  const handleCreateMedicalRecord = async (e: FormEvent) => {
+  const openRescheduleModal = (appt: DoctorAppointmentItem) => {
+    setRescheduleAppt(appt);
+    setReschedDate(appt.appointmentDate >= todayIso() ? appt.appointmentDate : todayIso());
+    setReschedTime(appt.appointmentTime.slice(0, 5));
+    setReschedReason(appt.reason);
+    setReschedModalErr(null);
+  };
+
+  const handleRescheduleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedPatient || recSaving) return;
+    if (!rescheduleAppt || reschedSaving) return;
+    setReschedModalErr(null);
     setStatusMsg(null);
     setErrorMsg(null);
 
-    if (!recDiagnosis.trim()) {
-      setErrorMsg('Diagnosis is required.');
+    if (!reschedDate || !reschedTime) {
+      setReschedModalErr('New appointment date and time are required.');
       return;
     }
 
-    const symptoms = recSymptoms
+    setReschedSaving(true);
+    try {
+      const res = await fetchWithAuth(
+        `/api/v1/doctor/appointments/${rescheduleAppt.appointmentId}/reschedule`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            appointmentDate: reschedDate,
+            appointmentTime: normalizeTimeWithSeconds(reschedTime),
+            reason: reschedReason.trim() || null,
+          }),
+        },
+        accessToken,
+      );
+      if (res.ok) {
+        setStatusMsg(`Appointment #${rescheduleAppt.appointmentId} rescheduled.`);
+        setRescheduleAppt(null);
+        triggerReload();
+      } else {
+        setReschedModalErr(await extractApiError(res, 'Unable to reschedule appointment.'));
+      }
+    } catch {
+      setReschedModalErr('Connection interrupted while rescheduling.');
+    } finally {
+      setReschedSaving(false);
+    }
+  };
+
+  const openConsultModal = async (appt: DoctorAppointmentItem) => {
+    setConsultAppt(appt);
+    setConsultRecordDate('');
+    setConsultDiagnosis('');
+    setConsultSymptoms('');
+    setConsultNotes('');
+    setConsultTestOrders([]);
+    setConsultPrescriptions([]);
+    setConsultModalErr(null);
+    if (testCatalog.length === 0) {
+      try {
+        const res = await fetchWithAuth('/api/v1/doctor/diagnostic-tests', {}, accessToken);
+        if (res.ok) {
+          const tests = unwrapApiData<DiagnosticTestCatalogItem[]>(await res.json());
+          setTestCatalog(Array.isArray(tests) ? tests : []);
+        }
+      } catch {
+        // Ignore catalog pre-fetch failure
+      }
+    }
+  };
+
+  const handleCompleteConsultation = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!consultAppt || consultSaving) return;
+    setConsultModalErr(null);
+    setStatusMsg(null);
+    setErrorMsg(null);
+
+    if (!consultDiagnosis.trim()) {
+      setConsultModalErr('Diagnosis is required to complete the consultation.');
+      return;
+    }
+
+    for (const order of consultTestOrders) {
+      if (!order.testId.trim()) {
+        setConsultModalErr('Select a diagnostic test for every test order row or remove empty rows.');
+        return;
+      }
+    }
+
+    const parsedPrescriptions: Array<{
+      medicationName: string;
+      dosage: number;
+      frequency: string;
+      duration: string;
+      quantity: number;
+      rxStatus?: string;
+    }> = [];
+
+    for (const rx of consultPrescriptions) {
+      const dosage = Number(rx.dosage);
+      const quantity = Number(rx.quantity);
+      if (
+        !rx.medicationName.trim() ||
+        !Number.isFinite(dosage) ||
+        dosage <= 0 ||
+        !rx.frequency.trim() ||
+        !rx.duration.trim() ||
+        !Number.isInteger(quantity) ||
+        quantity < 1
+      ) {
+        setConsultModalErr(
+          'Every prescription requires medication name, positive dosage, frequency, duration, and quantity >= 1.',
+        );
+        return;
+      }
+      parsedPrescriptions.push({
+        medicationName: rx.medicationName.trim(),
+        dosage,
+        frequency: rx.frequency.trim(),
+        duration: rx.duration.trim(),
+        quantity,
+        rxStatus: rx.rxStatus || 'Active',
+      });
+    }
+
+    const symptoms = consultSymptoms
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    setRecSaving(true);
+    const payload = {
+      appointmentId: consultAppt.appointmentId,
+      ...(consultRecordDate ? { recordDate: consultRecordDate } : {}),
+      diagnosis: consultDiagnosis.trim(),
+      notes: consultNotes.trim() || null,
+      symptoms,
+      testOrders: consultTestOrders.map((t) => ({
+        testId: t.testId,
+        ...(t.orderDate ? { orderDate: t.orderDate } : {}),
+      })),
+      prescriptions: parsedPrescriptions,
+    };
+
+    setConsultSaving(true);
     try {
       const res = await fetchWithAuth(
-        '/api/v1/doctor/medical-records',
+        '/api/v1/doctor/consultations/complete',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            patientNationalId: selectedPatient.nationalId,
-            diagnosis: recDiagnosis.trim(),
-            notes: recNotes.trim() || null,
-            symptoms,
-          }),
+          body: JSON.stringify(payload),
         },
         accessToken,
       );
       if (res.ok) {
-        setRecDiagnosis('');
-        setRecNotes('');
-        setRecSymptoms('');
-        setStatusMsg('Medical record saved.');
-        await loadPatientDetail(selectedPatient.nationalId);
+        const result = unwrapApiData<CompleteConsultationResponse>(await res.json());
+        const recId = result.medicalRecord?.recordId;
+        const testsCount = result.testOrders?.length ?? consultTestOrders.length;
+        const rxCount = result.prescriptions?.length ?? parsedPrescriptions.length;
+        setStatusMsg(
+          `Consultation completed for Appointment #${result.appointmentId ?? consultAppt.appointmentId} (${result.apptStatus ?? 'Completed'})${
+            recId ? ` · Record ${recId}` : ''
+          } · ${testsCount} test order(s) · ${rxCount} prescription(s).`,
+        );
+        setConsultAppt(null);
+        triggerReload();
       } else {
-        setErrorMsg(await extractApiError(res, 'Unable to save medical record.'));
+        setConsultModalErr(await extractApiError(res, 'Unable to complete consultation.'));
       }
     } catch {
-      setErrorMsg('Connection interrupted.');
+      setConsultModalErr('Connection interrupted while completing consultation.');
     } finally {
-      setRecSaving(false);
-    }
-  };
-
-  const handleOrderTest = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!testOrderRecordId || !selectedTestId || orderingTest) return;
-    setStatusMsg(null);
-    setErrorMsg(null);
-    setOrderingTest(true);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/medical-records/${encodeURIComponent(testOrderRecordId)}/test-orders`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ testId: selectedTestId }),
-        },
-        accessToken,
-      );
-      if (res.ok) {
-        setTestOrderRecordId(null);
-        setSelectedTestId('');
-        setStatusMsg('Diagnostic test ordered.');
-        if (selectedPatient) await loadPatientDetail(selectedPatient.nationalId);
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to order diagnostic test.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
-    } finally {
-      setOrderingTest(false);
-    }
-  };
-
-  const handleCreatePrescription = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!rxRecordId || rxSaving) return;
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    const dosage = Number(rxDosage);
-    const quantity = Number(rxQuantity);
-    if (!rxMedName.trim() || !Number.isFinite(dosage) || dosage <= 0 || !Number.isInteger(quantity) || quantity < 1) {
-      setErrorMsg('Enter valid medication name, positive dosage, and quantity.');
-      return;
-    }
-
-    setRxSaving(true);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/medical-records/${encodeURIComponent(rxRecordId)}/prescriptions`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            medicationName: rxMedName.trim(),
-            dosage,
-            frequency: rxFrequency.trim() || 'Once daily',
-            duration: rxDuration.trim() || '7 days',
-            quantity,
-          }),
-        },
-        accessToken,
-      );
-      if (res.ok) {
-        setRxRecordId(null);
-        setRxMedName('');
-        setStatusMsg('Prescription issued.');
-        if (selectedPatient) await loadPatientDetail(selectedPatient.nationalId);
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to issue prescription.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
-    } finally {
-      setRxSaving(false);
-    }
-  };
-
-  const handleAcknowledgeAlert = async (alertId: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/alerts/${encodeURIComponent(alertId)}/acknowledge`,
-        { method: 'POST' },
-        accessToken,
-      );
-      if (res.ok) {
-        setStatusMsg(`Alert ${alertId} acknowledged.`);
-        triggerReload();
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to acknowledge alert.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
-    }
-  };
-
-  const handleAlertStatus = async (alertId: string, alertStatus: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/alerts/${encodeURIComponent(alertId)}/status`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ alertStatus }),
-        },
-        accessToken,
-      );
-      if (res.ok) {
-        setStatusMsg(`Alert ${alertId} updated to ${alertStatus}.`);
-        triggerReload();
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to update alert status.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
-    }
-  };
-
-  const handleCreateAdmission = async (e: FormEvent) => {
-    e.preventDefault();
-    if (admitSaving) return;
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    if (!admitPatientId.trim() || !admitReason.trim()) {
-      setErrorMsg('Patient National ID and admission reason are required.');
-      return;
-    }
-
-    const bedNum = admitBedNo.trim() ? Number(admitBedNo.trim()) : null;
-    if (bedNum !== null && (!Number.isInteger(bedNum) || bedNum < 1)) {
-      setErrorMsg('Room/bed number must be a positive integer.');
-      return;
-    }
-
-    setAdmitSaving(true);
-    try {
-      const res = await fetchWithAuth(
-        '/api/v1/doctor/admissions',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            patientNationalId: admitPatientId.trim(),
-            roomBedNo: bedNum,
-            reason: admitReason.trim(),
-          }),
-        },
-        accessToken,
-      );
-      if (res.ok) {
-        setShowAdmitModal(false);
-        setAdmitPatientId('');
-        setAdmitBedNo('');
-        setAdmitReason('');
-        setStatusMsg('Patient admitted.');
-        triggerReload();
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to create admission.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
-    } finally {
-      setAdmitSaving(false);
-    }
-  };
-
-  const handleDischargeAdmission = async (admissionId: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/admissions/${encodeURIComponent(admissionId)}/discharge`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        },
-        accessToken,
-      );
-      if (res.ok) {
-        setStatusMsg(`Admission ${admissionId} discharged.`);
-        triggerReload();
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to discharge admission.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
-    }
-  };
-
-  const handleSurgeryStatus = async (surgeryId: number, status: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/v1/doctor/surgeries/${surgeryId}/status`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
-        },
-        accessToken,
-      );
-      if (res.ok) {
-        setStatusMsg(`Surgery #${surgeryId} updated to ${status}.`);
-        triggerReload();
-      } else {
-        setErrorMsg(await extractApiError(res, 'Unable to update surgery status.'));
-      }
-    } catch {
-      setErrorMsg('Connection interrupted.');
+      setConsultSaving(false);
     }
   };
 
@@ -639,8 +502,11 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
           [
             { id: 'appointments', label: 'Appointments' },
             { id: 'patients', label: 'Patients & Records' },
+            { id: 'telemetry', label: 'Wearable Telemetry' },
             { id: 'alerts', label: 'Clinical Alerts' },
             { id: 'inpatient', label: 'Admissions & Surgeries' },
+            { id: 'department-head', label: 'Department Head' },
+            { id: 'profile', label: 'My Profile & Shifts' },
           ] as const
         ).map((t) => (
           <button
@@ -694,7 +560,10 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
             </div>
             <button
               type="button"
-              onClick={() => setShowFollowUpModal(true)}
+              onClick={() => {
+                setFuModalErr(null);
+                setShowFollowUpModal(true);
+              }}
               className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
             >
               + Book Follow-Up
@@ -708,52 +577,86 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
               <p className="text-sm text-[var(--ink-muted)]">No appointments in this view.</p>
             ) : (
               <ul className="space-y-3">
-                {appointments.map((appt) => (
-                  <li
-                    key={appt.appointmentId}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
-                  >
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-[var(--ink-primary)]">
-                        {appt.patient.fullName}{' '}
-                        <span className="text-xs font-normal text-[var(--ink-muted)]">
-                          ({appt.patient.nationalId} · {appt.patient.age}y · {appt.patient.gender}
-                          {appt.patient.bloodType ? ` · ${appt.patient.bloodType}` : ''})
-                        </span>
-                      </p>
-                      <p className="text-xs text-[var(--ink-muted)]">{appt.reason}</p>
-                      <p className="tabular-nums text-xs font-medium text-[var(--ink-primary)]">
-                        {appt.appointmentDate} · {appt.appointmentTime.slice(0, 5)}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label={`Status for appointment ${appt.appointmentId}`}
-                        value={appt.apptStatus}
-                        onChange={(e) =>
-                          void handleAppointmentStatus(appt.appointmentId, e.target.value)
-                        }
-                        className="field-input !min-h-9 !w-auto !py-1.5 text-xs"
-                      >
-                        {APPOINTMENT_STATUSES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTab('patients');
-                          void loadPatientDetail(appt.patient.nationalId);
-                        }}
-                        className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-strong)] px-3 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
-                      >
-                        Open Chart
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                {appointments.map((appt) => {
+                  const statusLower = appt.apptStatus.toLowerCase();
+                  const isTerminal =
+                    statusLower === 'completed' ||
+                    statusLower === 'cancelled' ||
+                    statusLower === 'canceled' ||
+                    statusLower === 'no-show';
+                  return (
+                    <li
+                      key={appt.appointmentId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                          {appt.patient.fullName}{' '}
+                          <span className="text-xs font-normal text-[var(--ink-muted)]">
+                            ({appt.patient.nationalId} · {appt.patient.age}y · {appt.patient.gender}
+                            {appt.patient.bloodType ? ` · ${appt.patient.bloodType}` : ''})
+                          </span>
+                        </p>
+                        <p className="text-xs text-[var(--ink-muted)]">{appt.reason}</p>
+                        <p className="tabular-nums text-xs font-medium text-[var(--ink-primary)]">
+                          {appt.appointmentDate} · {appt.appointmentTime.slice(0, 5)}
+                          {appt.patient.phoneNumbers && appt.patient.phoneNumbers.length > 0
+                            ? ` · Tel: ${appt.patient.phoneNumbers.join(', ')}`
+                            : ''}
+                          {appt.patient.emergencyContactName
+                            ? ` · ICE: ${appt.patient.emergencyContactName} (${appt.patient.emergencyContactPhone ?? ''})`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isTerminal && (
+                          <button
+                            type="button"
+                            onClick={() => void openConsultModal(appt)}
+                            className="inline-flex min-h-9 items-center rounded-full bg-[var(--brand-solid)] px-3.5 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
+                          >
+                            Complete Consultation
+                          </button>
+                        )}
+                        {statusLower !== 'completed' &&
+                          statusLower !== 'cancelled' &&
+                          statusLower !== 'canceled' && (
+                            <button
+                              type="button"
+                              onClick={() => openRescheduleModal(appt)}
+                              className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-strong)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
+                            >
+                              Reschedule
+                            </button>
+                          )}
+                        <select
+                          aria-label={`Status for appointment ${appt.appointmentId}`}
+                          value={appt.apptStatus}
+                          onChange={(e) =>
+                            void handleAppointmentStatus(appt.appointmentId, e.target.value)
+                          }
+                          className="field-input !min-h-9 !w-auto !py-1.5 text-xs"
+                        >
+                          {APPOINTMENT_STATUSES.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTab('patients');
+                            void loadPatientDetail(appt.patient.nationalId);
+                          }}
+                          className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-strong)] px-3 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
+                        >
+                          Open Chart
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -761,387 +664,84 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
       )}
 
       {tab === 'patients' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-3 lg:col-span-5">
-            <input
-              type="search"
-              value={patientSearch}
-              onChange={(e) => setPatientSearch(e.target.value)}
-              placeholder="Search patients by name or National ID…"
-              className="field-input"
-            />
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-[var(--shadow-card)]">
-              {loading ? (
-                <p className="text-xs text-[var(--ink-muted)]">Searching patients…</p>
-              ) : patients.length === 0 ? (
-                <p className="text-xs text-[var(--ink-muted)]">No matching patients found.</p>
-              ) : (
-                <ul className="max-h-[30rem] space-y-2 overflow-y-auto">
-                  {patients.map((p) => {
-                    const active = selectedPatient?.nationalId === p.nationalId;
-                    return (
-                      <li key={p.nationalId}>
-                        <button
-                          type="button"
-                          onClick={() => void loadPatientDetail(p.nationalId)}
-                          className={`w-full rounded-xl border p-3 text-left transition-colors ${
-                            active
-                              ? 'border-[var(--brand-primary)] bg-[var(--surface-tint)]'
-                              : 'border-[var(--border-subtle)] hover:bg-[var(--surface-subtle)]'
-                          }`}
-                        >
-                          <p className="text-sm font-semibold text-[var(--ink-primary)]">
-                            {p.fullName}
-                          </p>
-                          <p className="text-xs text-[var(--ink-muted)]">
-                            {p.nationalId} · {p.age}y · {p.gender}
-                            {p.bloodType ? ` · ${p.bloodType}` : ''}
-                          </p>
-                          {p.allergies && p.allergies.length > 0 && (
-                            <p className="mt-1 text-xs font-medium text-[var(--status-error)]">
-                              Allergies: {p.allergies.join(', ')}
-                            </p>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
+        <DoctorPatientsPanel
+          accessToken={accessToken}
+          patients={patients}
+          loadingPatients={loading}
+          patientSearch={patientSearch}
+          onSearchChange={setPatientSearch}
+          selectedPatient={selectedPatient}
+          loadingPatientDetail={loadingPatientDetail}
+          vitalSignsData={vitalSignsData}
+          patientTestResults={patientTestResults}
+          testCatalog={testCatalog}
+          onSelectPatient={loadPatientDetail}
+          onReloadPatient={async () => {
+            if (selectedPatient) await loadPatientDetail(selectedPatient.nationalId);
+          }}
+          onOpenFollowUp={(pid) => {
+            setFuPatientId(pid);
+            setFuModalErr(null);
+            setShowFollowUpModal(true);
+          }}
+          onViewTelemetryForPatient={(pid) => {
+            setTelemetryPatientFilter(pid);
+            setTab('telemetry');
+          }}
+          onStatus={setStatusMsg}
+          onError={setErrorMsg}
+        />
+      )}
 
-          <div className="space-y-4 lg:col-span-7">
-            {loadingPatientDetail ? (
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-sm text-[var(--ink-muted)]">
-                Loading patient chart…
-              </div>
-            ) : !selectedPatient ? (
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-sm text-[var(--ink-muted)]">
-                Select a patient on the left to inspect medical records, order diagnostic tests, or
-                issue prescriptions.
-              </div>
-            ) : (
-              <>
-                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-bold text-[var(--ink-primary)]">
-                        {selectedPatient.fullName}
-                      </h3>
-                      <p className="text-xs text-[var(--ink-muted)]">
-                        ID: {selectedPatient.nationalId} · {selectedPatient.age}y ·{' '}
-                        {selectedPatient.gender} · Blood: {selectedPatient.bloodType || 'Unknown'}
-                        {selectedPatient.insuranceCompanyName
-                          ? ` · Insurance: ${selectedPatient.insuranceCompanyName}`
-                          : ''}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFuPatientId(selectedPatient.nationalId);
-                        setShowFollowUpModal(true);
-                      }}
-                      className="rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
-                    >
-                      Book Follow-Up
-                    </button>
-                  </div>
-                  {selectedPatient.allergies.length > 0 && (
-                    <p className="mt-2 rounded-lg bg-[var(--status-error-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--status-error)]">
-                      Allergies: {selectedPatient.allergies.join(', ')}
-                    </p>
-                  )}
-                </div>
-
-                <form
-                  onSubmit={(e) => void handleCreateMedicalRecord(e)}
-                  className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]"
-                >
-                  <h4 className="text-sm font-bold text-[var(--ink-primary)]">
-                    Add Medical Record
-                  </h4>
-                  <input
-                    type="text"
-                    required
-                    value={recDiagnosis}
-                    onChange={(e) => setRecDiagnosis(e.target.value)}
-                    placeholder="Diagnosis *"
-                    className="field-input"
-                  />
-                  <input
-                    type="text"
-                    value={recSymptoms}
-                    onChange={(e) => setRecSymptoms(e.target.value)}
-                    placeholder="Symptoms (comma-separated, e.g. Fever, Cough)"
-                    className="field-input"
-                  />
-                  <textarea
-                    rows={2}
-                    value={recNotes}
-                    onChange={(e) => setRecNotes(e.target.value)}
-                    placeholder="Clinical notes (optional)"
-                    className="field-input min-h-[64px] py-2"
-                  />
-                  <button
-                    type="submit"
-                    disabled={recSaving}
-                    className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-5 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)] disabled:opacity-60"
-                  >
-                    {recSaving ? 'Saving…' : 'Save Medical Record'}
-                  </button>
-                </form>
-
-                <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-                  <h4 className="text-sm font-bold text-[var(--ink-primary)]">
-                    Medical Records ({selectedPatient.medicalRecords.length})
-                  </h4>
-                  {selectedPatient.medicalRecords.length === 0 ? (
-                    <p className="text-xs text-[var(--ink-muted)]">No medical records yet.</p>
-                  ) : (
-                    <ul className="space-y-3">
-                      {selectedPatient.medicalRecords.map((rec) => (
-                        <li
-                          key={rec.recordId}
-                          className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 p-4 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="font-bold text-[var(--ink-primary)]">
-                              {rec.diagnosis} ({rec.recordId})
-                            </p>
-                            <span className="tabular-nums text-[var(--ink-muted)]">
-                              {rec.recordDate.slice(0, 10)} · {rec.doctorName}
-                            </span>
-                          </div>
-                          {rec.symptoms.length > 0 && (
-                            <p className="text-[var(--ink-muted)]">
-                              Symptoms: {rec.symptoms.join(', ')}
-                            </p>
-                          )}
-                          {rec.notes && <p className="text-[var(--ink-primary)]">{rec.notes}</p>}
-
-                          {rec.testOrders.length > 0 && (
-                            <div className="pt-1">
-                              <p className="font-semibold text-[var(--ink-muted)]">Lab Orders:</p>
-                              <ul className="mt-1 space-y-1">
-                                {rec.testOrders.map((t) => (
-                                  <li key={t.orderNo}>
-                                    {t.testName} — <span className="font-semibold">{t.orderStatus}</span>
-                                    {t.resultValue ? ` (${t.resultValue})` : ''}
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-
-                          {rec.prescriptions.length > 0 && (
-                            <div className="pt-1">
-                              <p className="font-semibold text-[var(--ink-muted)]">Prescriptions:</p>
-                              <ul className="mt-1 space-y-1">
-                                {rec.prescriptions.map((rx) => (
-                                  <li key={rx.prescriptionNo}>
-                                    {rx.medicationName} ({rx.dosage} · {rx.frequency} · {rx.duration}) —{' '}
-                                    <span className="font-semibold">{rx.rxStatus}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-
-                          <div className="flex flex-wrap gap-2 pt-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTestOrderRecordId(rec.recordId);
-                                setSelectedTestId(testCatalog[0]?.testId ?? '');
-                              }}
-                              className="rounded-full border border-[var(--border-strong)] px-3 py-1 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-card)]"
-                            >
-                              + Order Lab Test
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRxRecordId(rec.recordId)}
-                              className="rounded-full border border-[var(--border-strong)] px-3 py-1 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-card)]"
-                            >
-                              + Write Prescription
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+      {tab === 'telemetry' && (
+        <DoctorTelemetryPanel
+          key={telemetryPatientFilter}
+          accessToken={accessToken}
+          initialPatientFilter={telemetryPatientFilter}
+          onError={setErrorMsg}
+        />
       )}
 
       {tab === 'alerts' && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-          <h3 className="mb-4 text-sm font-bold text-[var(--ink-primary)]">
-            Wearable & Clinical Alerts
-          </h3>
-          {loading ? (
-            <p className="text-sm text-[var(--ink-muted)]">Loading alerts…</p>
-          ) : alerts.length === 0 ? (
-            <p className="text-sm text-[var(--ink-muted)]">No clinical alerts found.</p>
-          ) : (
-            <ul className="space-y-3">
-              {alerts.map((al) => (
-                <li
-                  key={al.alertId}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4"
-                >
-                  <div className="space-y-0.5">
-                    <p className="text-sm font-semibold text-[var(--ink-primary)]">
-                      {al.patientName}{' '}
-                      <span className="rounded-full bg-[var(--status-error-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--status-error)]">
-                        {al.severityLevel}
-                      </span>
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {al.alertType} · HR: {al.heartRateBpm ?? '—'} bpm · SpO2:{' '}
-                      {al.spO2Percentage ?? '—'}% · Triggered: {al.triggeredAt.slice(0, 16).replace('T', ' ')}
-                    </p>
-                    {al.reviewedByDoctorName && (
-                      <p className="text-xs text-[var(--ink-muted)]">
-                        Reviewed by: {al.reviewedByDoctorName}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!al.ackTime && (
-                      <button
-                        type="button"
-                        onClick={() => void handleAcknowledgeAlert(al.alertId)}
-                        className="inline-flex min-h-9 items-center rounded-full bg-[var(--brand-solid)] px-3.5 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
-                      >
-                        Acknowledge
-                      </button>
-                    )}
-                    <select
-                      aria-label={`Status for alert ${al.alertId}`}
-                      value={al.alertStatus}
-                      onChange={(e) => void handleAlertStatus(al.alertId, e.target.value)}
-                      className="field-input !min-h-9 !w-auto !py-1.5 text-xs"
-                    >
-                      {ALERT_STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <DoctorAlertsPanel
+          accessToken={accessToken}
+          onStatus={setStatusMsg}
+          onError={setErrorMsg}
+        />
       )}
 
       {tab === 'inpatient' && (
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[var(--ink-primary)]">Admissions</h3>
-              <button
-                type="button"
-                onClick={() => setShowAdmitModal(true)}
-                className="inline-flex min-h-9 items-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
-              >
-                + Admit Patient
-              </button>
-            </div>
-            {loading ? (
-              <p className="text-sm text-[var(--ink-muted)]">Loading admissions…</p>
-            ) : admissions.length === 0 ? (
-              <p className="text-sm text-[var(--ink-muted)]">No admissions recorded.</p>
-            ) : (
-              <ul className="space-y-2.5">
-                {admissions.map((adm) => {
-                  const isActive =
-                    adm.admissionStatus.toLowerCase() === 'admitted' && !adm.dischargeDate;
-                  return (
-                    <li
-                      key={adm.admissionId}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4 text-xs"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[var(--ink-primary)]">
-                          {adm.patientName} ({adm.admissionId})
-                        </p>
-                        <p className="text-[var(--ink-muted)]">
-                          Bed: {adm.roomBedNo ?? 'Awaiting bed'} · Status: {adm.admissionStatus} ·
-                          Admitted {adm.admissionDate.slice(0, 10)} ({adm.lengthOfStayDays}d)
-                        </p>
-                        <p className="text-[var(--ink-muted)]">{adm.reason}</p>
-                      </div>
-                      {isActive && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDischargeAdmission(adm.admissionId)}
-                          className="rounded-full border border-[var(--border-strong)] px-3.5 py-1.5 font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
-                        >
-                          Discharge
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-card)]">
-            <h3 className="mb-4 text-sm font-bold text-[var(--ink-primary)]">My Surgeries</h3>
-            {loading ? (
-              <p className="text-sm text-[var(--ink-muted)]">Loading surgeries…</p>
-            ) : surgeries.length === 0 ? (
-              <p className="text-sm text-[var(--ink-muted)]">No surgeries scheduled.</p>
-            ) : (
-              <ul className="space-y-2.5">
-                {surgeries.map((s) => (
-                  <li
-                    key={s.surgeryId}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4 text-xs"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-[var(--ink-primary)]">
-                        {s.procedureName} — {s.patientName}
-                      </p>
-                      <p className="tabular-nums text-[var(--ink-muted)]">
-                        {s.surgeryDate} · {s.startTime.slice(0, 5)}–{s.endTime.slice(0, 5)} ·{' '}
-                        {s.orName}
-                      </p>
-                    </div>
-                    <select
-                      aria-label={`Status for surgery ${s.surgeryId}`}
-                      value={s.surgeryStatus}
-                      onChange={(e) => void handleSurgeryStatus(s.surgeryId, e.target.value)}
-                      className="field-input !min-h-9 !w-auto !py-1.5 text-xs"
-                    >
-                      {SURGERY_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+        <DoctorInpatientPanel
+          accessToken={accessToken}
+          admissions={admissions}
+          surgeries={surgeries}
+          loading={loading}
+          activeOnlyAdmissions={activeOnlyAdmissions}
+          onToggleActiveOnlyAdmissions={setActiveOnlyAdmissions}
+          surgeryStatusFilter={surgeryStatusFilter}
+          onSurgeryStatusFilterChange={setSurgeryStatusFilter}
+          onReload={triggerReload}
+          onStatus={setStatusMsg}
+          onError={setErrorMsg}
+        />
       )}
+
+      {tab === 'department-head' && (
+        <DepartmentHeadPanel
+          accessToken={accessToken}
+          onStatus={setStatusMsg}
+          onError={setErrorMsg}
+        />
+      )}
+
+      {tab === 'profile' && <DoctorProfilePanel accessToken={accessToken} />}
 
       {/* Book Follow-Up Modal */}
       {showFollowUpModal && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="fu-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           onClick={() => setShowFollowUpModal(false)}
         >
@@ -1149,9 +749,17 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
             className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-bold text-[var(--ink-primary)]">
+            <h2 id="fu-modal-title" className="text-lg font-bold text-[var(--ink-primary)]">
               Book Follow-Up Appointment
             </h2>
+            {fuModalErr && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg border border-[var(--status-error)] bg-[var(--status-error-surface)] px-3 py-2 text-xs font-semibold text-[var(--status-error)]"
+              >
+                {fuModalErr}
+              </p>
+            )}
             <form onSubmit={(e) => void handleBookFollowUp(e)} className="mt-4 space-y-3">
               <input
                 type="text"
@@ -1181,6 +789,7 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
               <input
                 type="text"
                 required
+                maxLength={250}
                 value={fuReason}
                 onChange={(e) => setFuReason(e.target.value)}
                 placeholder="Reason for follow-up *"
@@ -1207,49 +816,73 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
         </div>
       )}
 
-      {/* Order Lab Test Modal */}
-      {testOrderRecordId && (
+      {/* Reschedule Appointment Modal */}
+      {rescheduleAppt && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="resched-appt-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          onClick={() => setTestOrderRecordId(null)}
+          onClick={() => setRescheduleAppt(null)}
         >
           <div
             className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-              Order Diagnostic Test ({testOrderRecordId})
+            <h2 id="resched-appt-title" className="text-lg font-bold text-[var(--ink-primary)]">
+              Reschedule Appointment #{rescheduleAppt.appointmentId}
             </h2>
-            <form onSubmit={(e) => void handleOrderTest(e)} className="mt-4 space-y-3">
-              <select
-                required
-                value={selectedTestId}
-                onChange={(e) => setSelectedTestId(e.target.value)}
-                className="field-input"
+            <p className="mt-1 text-xs text-[var(--ink-muted)]">
+              Patient: {rescheduleAppt.patient.fullName} ({rescheduleAppt.patient.nationalId})
+            </p>
+            {reschedModalErr && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg border border-[var(--status-error)] bg-[var(--status-error-surface)] px-3 py-2 text-xs font-semibold text-[var(--status-error)]"
               >
-                <option value="">Select diagnostic test…</option>
-                {testCatalog.map((t) => (
-                  <option key={t.testId} value={t.testId}>
-                    {t.testName} ({t.category} · {t.price} EGP)
-                  </option>
-                ))}
-              </select>
+                {reschedModalErr}
+              </p>
+            )}
+            <form onSubmit={(e) => void handleRescheduleSubmit(e)} className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="date"
+                  required
+                  min={todayIso()}
+                  value={reschedDate}
+                  onChange={(e) => setReschedDate(e.target.value)}
+                  className="field-input"
+                />
+                <input
+                  type="time"
+                  required
+                  value={reschedTime}
+                  onChange={(e) => setReschedTime(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+              <input
+                type="text"
+                maxLength={250}
+                value={reschedReason}
+                onChange={(e) => setReschedReason(e.target.value)}
+                placeholder="Reason (optional)"
+                className="field-input"
+              />
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setTestOrderRecordId(null)}
+                  onClick={() => setRescheduleAppt(null)}
                   className="rounded-full border border-[var(--border-strong)] px-4 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={orderingTest || !selectedTestId}
+                  disabled={reschedSaving}
                   className="rounded-full bg-[var(--brand-solid)] px-5 py-2 text-xs font-semibold text-[var(--brand-solid-ink)] disabled:opacity-60"
                 >
-                  {orderingTest ? 'Ordering…' : 'Place Order'}
+                  {reschedSaving ? 'Rescheduling…' : 'Confirm Reschedule'}
                 </button>
               </div>
             </form>
@@ -1257,142 +890,317 @@ export function DoctorWorkspace({ accessToken }: DoctorWorkspaceProps) {
         </div>
       )}
 
-      {/* Write Prescription Modal */}
-      {rxRecordId && (
+      {/* Complete Consultation Modal (Complex SP #2) */}
+      {consultAppt && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="consult-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          onClick={() => setRxRecordId(null)}
+          onClick={() => setConsultAppt(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-              Write Prescription ({rxRecordId})
+            <h2 id="consult-modal-title" className="text-lg font-bold text-[var(--ink-primary)]">
+              Complete Consultation — Appointment #{consultAppt.appointmentId}
             </h2>
-            <form onSubmit={(e) => void handleCreatePrescription(e)} className="mt-4 space-y-3">
-              <input
-                type="text"
-                required
-                value={rxMedName}
-                onChange={(e) => setRxMedName(e.target.value)}
-                placeholder="Medication name *"
-                className="field-input"
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="number"
-                  step="any"
-                  min={0.1}
-                  required
-                  value={rxDosage}
-                  onChange={(e) => setRxDosage(e.target.value)}
-                  placeholder="Dosage (mg) *"
-                  className="field-input"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={rxQuantity}
-                  onChange={(e) => setRxQuantity(e.target.value)}
-                  placeholder="Quantity *"
-                  className="field-input"
-                />
+            <p className="mt-1 text-xs text-[var(--ink-muted)]">
+              {consultAppt.patient.fullName} ({consultAppt.patient.nationalId}) ·{' '}
+              {consultAppt.appointmentDate} {consultAppt.appointmentTime.slice(0, 5)} ·{' '}
+              {consultAppt.reason}
+            </p>
+            {consultModalErr && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg border border-[var(--status-error)] bg-[var(--status-error-surface)] px-3 py-2 text-xs font-semibold text-[var(--status-error)]"
+              >
+                {consultModalErr}
+              </p>
+            )}
+            <form onSubmit={(e) => void handleCompleteConsultation(e)} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="consult-diag" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    Diagnosis *
+                  </label>
+                  <input
+                    id="consult-diag"
+                    type="text"
+                    required
+                    maxLength={500}
+                    value={consultDiagnosis}
+                    onChange={(e) => setConsultDiagnosis(e.target.value)}
+                    placeholder="Primary diagnosis *"
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="consult-date" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    Record Date (optional)
+                  </label>
+                  <input
+                    id="consult-date"
+                    type="datetime-local"
+                    value={consultRecordDate}
+                    onChange={(e) => setConsultRecordDate(e.target.value)}
+                    className="field-input"
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={rxFrequency}
-                  onChange={(e) => setRxFrequency(e.target.value)}
-                  placeholder="Frequency *"
-                  className="field-input"
-                />
-                <input
-                  type="text"
-                  required
-                  value={rxDuration}
-                  onChange={(e) => setRxDuration(e.target.value)}
-                  placeholder="Duration *"
-                  className="field-input"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setRxRecordId(null)}
-                  className="rounded-full border border-[var(--border-strong)] px-4 py-2 text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={rxSaving}
-                  className="rounded-full bg-[var(--brand-solid)] px-5 py-2 text-xs font-semibold text-[var(--brand-solid-ink)] disabled:opacity-60"
-                >
-                  {rxSaving ? 'Issuing…' : 'Issue Prescription'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      {/* Admit Patient Modal */}
-      {showAdmitModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          onClick={() => setShowAdmitModal(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-modal)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="text-lg font-bold text-[var(--ink-primary)]">Admit Patient</h2>
-            <form onSubmit={(e) => void handleCreateAdmission(e)} className="mt-4 space-y-3">
-              <input
-                type="text"
-                required
-                value={admitPatientId}
-                onChange={(e) => setAdmitPatientId(e.target.value)}
-                placeholder="Patient National ID *"
-                className="field-input"
-              />
-              <input
-                type="number"
-                min={1}
-                value={admitBedNo}
-                onChange={(e) => setAdmitBedNo(e.target.value)}
-                placeholder="Room/Bed No (optional)"
-                className="field-input"
-              />
-              <input
-                type="text"
-                required
-                value={admitReason}
-                onChange={(e) => setAdmitReason(e.target.value)}
-                placeholder="Reason for admission *"
-                className="field-input"
-              />
+              <div>
+                <label htmlFor="consult-symptoms" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                  Symptoms (comma-separated)
+                </label>
+                <input
+                  id="consult-symptoms"
+                  type="text"
+                  value={consultSymptoms}
+                  onChange={(e) => setConsultSymptoms(e.target.value)}
+                  placeholder="e.g. Chest pain, Shortness of breath"
+                  className="field-input"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="consult-notes" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                  Clinical Notes (optional)
+                </label>
+                <textarea
+                  id="consult-notes"
+                  rows={2}
+                  maxLength={500}
+                  value={consultNotes}
+                  onChange={(e) => setConsultNotes(e.target.value)}
+                  placeholder="Assessment & follow-up plan…"
+                  className="field-input min-h-[64px] py-2"
+                />
+              </div>
+
+              {/* Diagnostic Test Orders */}
+              <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--ink-primary)]">
+                    Diagnostic Test Orders ({consultTestOrders.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConsultTestOrders((prev) => [
+                        ...prev,
+                        { testId: testCatalog[0]?.testId ?? '', orderDate: '' },
+                      ])
+                    }
+                    className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-card)] px-3 py-1 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    + Add Test Order
+                  </button>
+                </div>
+                {consultTestOrders.map((item, idx) => (
+                  <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <select
+                      aria-label={`Test order ${idx + 1}`}
+                      value={item.testId}
+                      onChange={(e) =>
+                        setConsultTestOrders((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, testId: e.target.value } : row,
+                          ),
+                        )
+                      }
+                      className="field-input !min-h-9 text-xs sm:col-span-7"
+                    >
+                      <option value="">Select diagnostic test…</option>
+                      {testCatalog.map((t) => (
+                        <option key={t.testId} value={t.testId}>
+                          {t.testName} ({t.category} · {t.price} EGP)
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="datetime-local"
+                      aria-label={`Test order ${idx + 1} date`}
+                      value={item.orderDate}
+                      onChange={(e) =>
+                        setConsultTestOrders((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, orderDate: e.target.value } : row,
+                          ),
+                        )
+                      }
+                      className="field-input !min-h-9 text-xs sm:col-span-4"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConsultTestOrders((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="rounded-lg border border-[var(--status-error)] px-2 py-1 text-xs font-semibold text-[var(--status-error)] sm:col-span-1"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Prescriptions */}
+              <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--ink-primary)]">
+                    Prescriptions ({consultPrescriptions.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConsultPrescriptions((prev) => [
+                        ...prev,
+                        {
+                          medicationName: '',
+                          dosage: '500',
+                          frequency: 'Twice daily',
+                          duration: '7 days',
+                          quantity: '14',
+                          rxStatus: 'Active',
+                        },
+                      ])
+                    }
+                    className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-card)] px-3 py-1 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    + Add Prescription
+                  </button>
+                </div>
+                {consultPrescriptions.map((rx, idx) => (
+                  <div
+                    key={idx}
+                    className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3"
+                  >
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <input
+                        type="text"
+                        required
+                        maxLength={50}
+                        placeholder="Medication name *"
+                        value={rx.medicationName}
+                        onChange={(e) =>
+                          setConsultPrescriptions((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, medicationName: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        className="field-input !min-h-9 text-xs sm:col-span-5"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min={0.1}
+                        required
+                        placeholder="Dosage (mg)"
+                        value={rx.dosage}
+                        onChange={(e) =>
+                          setConsultPrescriptions((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, dosage: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        className="field-input !min-h-9 text-xs sm:col-span-3"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        placeholder="Qty"
+                        value={rx.quantity}
+                        onChange={(e) =>
+                          setConsultPrescriptions((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, quantity: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        className="field-input !min-h-9 text-xs sm:col-span-3"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConsultPrescriptions((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="rounded-lg border border-[var(--status-error)] px-2 py-1 text-xs font-semibold text-[var(--status-error)] sm:col-span-1"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        required
+                        maxLength={50}
+                        placeholder="Frequency *"
+                        value={rx.frequency}
+                        onChange={(e) =>
+                          setConsultPrescriptions((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, frequency: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        className="field-input !min-h-9 text-xs"
+                      />
+                      <input
+                        type="text"
+                        required
+                        maxLength={50}
+                        placeholder="Duration *"
+                        value={rx.duration}
+                        onChange={(e) =>
+                          setConsultPrescriptions((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, duration: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        className="field-input !min-h-9 text-xs"
+                      />
+                      <select
+                        aria-label={`Prescription ${idx + 1} status`}
+                        value={rx.rxStatus}
+                        onChange={(e) =>
+                          setConsultPrescriptions((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, rxStatus: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        className="field-input !min-h-9 text-xs"
+                      >
+                        {CONSULT_RX_STATUSES.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowAdmitModal(false)}
+                  onClick={() => setConsultAppt(null)}
                   className="rounded-full border border-[var(--border-strong)] px-4 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={admitSaving}
+                  disabled={consultSaving}
                   className="rounded-full bg-[var(--brand-solid)] px-5 py-2 text-xs font-semibold text-[var(--brand-solid-ink)] disabled:opacity-60"
                 >
-                  {admitSaving ? 'Admitting…' : 'Confirm Admission'}
+                  {consultSaving ? 'Completing…' : 'Complete Consultation'}
                 </button>
               </div>
             </form>

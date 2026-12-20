@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { AuthSession } from '../auth/authSession';
 import { DoctorCard } from './DoctorCard';
 import { DoctorCardSkeleton } from './DoctorCardSkeleton';
@@ -33,6 +33,7 @@ export interface DoctorsSectionProps {
   session?: AuthSession | null;
   onRequireLogin?: () => void;
   onBookedSuccess?: () => void;
+  showFeeFilter?: boolean;
 }
 
 export function DoctorsSection({
@@ -44,6 +45,7 @@ export function DoctorsSection({
   session = null,
   onRequireLogin,
   onBookedSuccess,
+  showFeeFilter,
 }: DoctorsSectionProps) {
   const [phase, setPhase] = useState<DoctorsPhase>('loading');
   const [doctors, setDoctors] = useState<PublicDoctor[]>([]);
@@ -53,6 +55,15 @@ export function DoctorsSection({
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>('All');
   const [activeDoctor, setActiveDoctor] = useState<PublicDoctor | null>(null);
 
+  const [minFeeInput, setMinFeeInput] = useState('');
+  const [maxFeeInput, setMaxFeeInput] = useState('');
+  const [appliedMinFee, setAppliedMinFee] = useState<number | undefined>(undefined);
+  const [appliedMaxFee, setAppliedMaxFee] = useState<number | undefined>(undefined);
+  const [feeError, setFeeError] = useState<string | null>(null);
+
+  const shouldRenderFeeFilter =
+    showFeeFilter ?? (typeof window !== 'undefined' && window.location.pathname === '/doctors');
+
   const requestIdRef = useRef(0);
 
   const triggerReload = useCallback(() => {
@@ -60,6 +71,46 @@ export function DoctorsSection({
     setIsSlow(false);
     setReloadKey((k) => k + 1);
   }, []);
+
+  const handleApplyFeeFilter = (e: FormEvent) => {
+    e.preventDefault();
+    const rawMin = minFeeInput.trim();
+    const rawMax = maxFeeInput.trim();
+
+    const parsedMin = rawMin === '' ? undefined : Number(rawMin);
+    const parsedMax = rawMax === '' ? undefined : Number(rawMax);
+
+    if (parsedMin !== undefined && (!Number.isFinite(parsedMin) || parsedMin < 0)) {
+      setFeeError('Minimum fee must be 0 or greater.');
+      return;
+    }
+    if (parsedMax !== undefined && (!Number.isFinite(parsedMax) || parsedMax < 0)) {
+      setFeeError('Maximum fee must be 0 or greater.');
+      return;
+    }
+    if (parsedMin !== undefined && parsedMax !== undefined && parsedMin > parsedMax) {
+      setFeeError('Minimum fee cannot exceed maximum fee.');
+      return;
+    }
+
+    setFeeError(null);
+    setAppliedMinFee(parsedMin !== undefined ? Math.trunc(parsedMin) : undefined);
+    setAppliedMaxFee(parsedMax !== undefined ? Math.trunc(parsedMax) : undefined);
+    setPhase('loading');
+    setIsSlow(false);
+  };
+
+  const handleClearFeeFilter = () => {
+    setMinFeeInput('');
+    setMaxFeeInput('');
+    setFeeError(null);
+    if (appliedMinFee !== undefined || appliedMaxFee !== undefined) {
+      setAppliedMinFee(undefined);
+      setAppliedMaxFee(undefined);
+      setPhase('loading');
+      setIsSlow(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,7 +125,11 @@ export function DoctorsSection({
 
     void (async () => {
       try {
-        const freshDoctors = await fetchPublicDoctors(controller.signal);
+        const hasFeeFilter = appliedMinFee !== undefined || appliedMaxFee !== undefined;
+        const freshDoctors = await fetchPublicDoctors(
+          controller.signal,
+          hasFeeFilter ? { minFee: appliedMinFee, maxFee: appliedMaxFee } : undefined,
+        );
 
         const elapsed = performance.now() - startedAt;
         if (elapsed < MIN_SKELETON_MS) {
@@ -96,7 +151,9 @@ export function DoctorsSection({
           return;
         }
 
-        writeDoctorsSnapshot(freshDoctors);
+        if (!hasFeeFilter) {
+          writeDoctorsSnapshot(freshDoctors);
+        }
         setDoctors(freshDoctors);
         setSavedAt(null);
         setPhase('ready');
@@ -125,7 +182,7 @@ export function DoctorsSection({
       window.clearTimeout(slowTimer);
       controller.abort();
     };
-  }, [reloadKey]);
+  }, [appliedMaxFee, appliedMinFee, reloadKey]);
 
   const specialties = useMemo(() => {
     const unique = Array.from(new Set(doctors.map((d) => d.specialization))).sort();
@@ -139,14 +196,18 @@ export function DoctorsSection({
         selectedDeptId == null || doc.deptId === selectedDeptId;
       const matchesSpec =
         selectedSpecialty === 'All' || doc.specialization === selectedSpecialty;
+      const matchesMinFee =
+        appliedMinFee === undefined || doc.consultationFee >= appliedMinFee;
+      const matchesMaxFee =
+        appliedMaxFee === undefined || doc.consultationFee <= appliedMaxFee;
       const matchesQuery =
         !q ||
         doc.fullName.toLowerCase().includes(q) ||
         doc.specialization.toLowerCase().includes(q) ||
         (doc.deptName?.toLowerCase().includes(q) ?? false);
-      return matchesDept && matchesSpec && matchesQuery;
+      return matchesDept && matchesSpec && matchesMinFee && matchesMaxFee && matchesQuery;
     });
-  }, [doctors, searchQuery, selectedDeptId, selectedSpecialty]);
+  }, [appliedMaxFee, appliedMinFee, doctors, searchQuery, selectedDeptId, selectedSpecialty]);
 
   return (
     <section
@@ -203,6 +264,82 @@ export function DoctorsSection({
           </div>
         )}
       </div>
+
+      {shouldRenderFeeFilter && (
+        <form
+          onSubmit={handleApplyFeeFilter}
+          aria-label="Filter doctors by consultation fee"
+          className="flex flex-wrap items-end gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-[var(--shadow-card)]"
+        >
+          <div className="min-w-[8.5rem] flex-1 sm:max-w-[11rem]">
+            <label
+              htmlFor="doctors-min-fee"
+              className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
+            >
+              Min fee (EGP)
+            </label>
+            <input
+              id="doctors-min-fee"
+              type="number"
+              min={0}
+              step={1}
+              value={minFeeInput}
+              onChange={(e) => {
+                setMinFeeInput(e.target.value);
+                if (feeError) setFeeError(null);
+              }}
+              placeholder="e.g. 200"
+              className="field-input !min-h-10"
+            />
+          </div>
+          <div className="min-w-[8.5rem] flex-1 sm:max-w-[11rem]">
+            <label
+              htmlFor="doctors-max-fee"
+              className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
+            >
+              Max fee (EGP)
+            </label>
+            <input
+              id="doctors-max-fee"
+              type="number"
+              min={0}
+              step={1}
+              value={maxFeeInput}
+              onChange={(e) => {
+                setMaxFeeInput(e.target.value);
+                if (feeError) setFeeError(null);
+              }}
+              placeholder="e.g. 500"
+              className="field-input !min-h-10"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              className="inline-flex min-h-10 items-center justify-center rounded-full bg-[var(--brand-solid)] px-4 text-xs font-semibold text-[var(--brand-solid-ink)] hover:bg-[var(--brand-solid-hover)]"
+            >
+              Filter fee
+            </button>
+            {(appliedMinFee !== undefined ||
+              appliedMaxFee !== undefined ||
+              minFeeInput !== '' ||
+              maxFeeInput !== '') && (
+              <button
+                type="button"
+                onClick={handleClearFeeFilter}
+                className="inline-flex min-h-10 items-center justify-center rounded-full border border-[var(--border-strong)] px-3.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
+              >
+                Reset fee
+              </button>
+            )}
+          </div>
+          {feeError && (
+            <p role="alert" className="w-full text-xs font-semibold text-[var(--status-error)]">
+              {feeError}
+            </p>
+          )}
+        </form>
+      )}
 
       {phase === 'loading' && (
         <div className="space-y-4">
@@ -292,6 +429,7 @@ export function DoctorsSection({
             type="button"
             onClick={() => {
               setSelectedSpecialty('All');
+              handleClearFeeFilter();
               onClearDepartment?.();
               onClearSearch?.();
               if (phase === 'empty') triggerReload();

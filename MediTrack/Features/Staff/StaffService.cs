@@ -1,3 +1,4 @@
+using System.Data;
 using MediTrack.Common.Constants;
 using MediTrack.Common.Dtos;
 using MediTrack.Common.Helpers;
@@ -5,7 +6,9 @@ using MediTrack.Common.Results;
 using MediTrack.Data;
 using MediTrack.Data.Entities;
 using MediTrack.Features.Doctors;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace MediTrack.Features.Staff;
 
@@ -145,53 +148,96 @@ public class StaffService(AppDbContext db)
         if (staffCheck is not null)
             return ServiceResult<VitalSignDto>.FromError(staffCheck);
 
-        var patientId = req.PatientNationalId.Trim();
-        if (!await db.Patients.AnyAsync(p => p.NationalId == patientId, ct))
-            return ServiceResult<VitalSignDto>.NotFound("Patient not found.");
-
         var recordedAt = req.RecordedAt.HasValue
             ? DomainHelpers.TruncateToSeconds(req.RecordedAt.Value)
             : DomainHelpers.TruncateToSeconds(DateTime.UtcNow);
 
-        var duplicate = await db.VitalSigns.AnyAsync(v =>
-            v.NationalId == patientId && v.RecordedAt == recordedAt, ct);
-        if (duplicate)
-            return ServiceResult<VitalSignDto>.Conflict("Vital signs for this patient at the exact same timestamp already exist.");
-
-        var vital = new VitalSign
+        try
         {
-            NationalId = patientId,
-            RecordedAt = recordedAt,
-            BloodPressure = DomainHelpers.TrimOrNull(req.BloodPressure),
-            OxygenSaturation = req.OxygenSaturation,
-            Temperature = req.Temperature,
-            Weight = req.Weight,
-            HeartRate = req.HeartRate,
-            RecordedBy = staffNationalId
-        };
+            var conn = db.Database.GetDbConnection();
+            var shouldClose = conn.State != ConnectionState.Open;
+            if (shouldClose)
+                await db.Database.OpenConnectionAsync(ct);
 
-        db.VitalSigns.Add(vital);
-        await db.SaveChangesAsync(ct);
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                cmd.CommandText = "dbo.sp_RecordVitalSigns";
+                cmd.CommandType = CommandType.StoredProcedure;
 
-        var staffPerson = await db.People.AsNoTracking().FirstOrDefaultAsync(p => p.NationalId == staffNationalId, ct);
-        var staffName = staffPerson is not null ? DomainHelpers.BuildFullName(staffPerson) : null;
+                cmd.Parameters.Add(new SqlParameter("@PatientNationalId", SqlDbType.VarChar, 20) { Value = req.PatientNationalId.Trim() });
+                cmd.Parameters.Add(new SqlParameter("@RecordedBy", SqlDbType.VarChar, 20) { Value = (object?)staffNationalId ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@BloodPressure", SqlDbType.VarChar, 50) { Value = (object?)DomainHelpers.TrimOrNull(req.BloodPressure) ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@OxygenSaturation", SqlDbType.Float) { Value = (object?)req.OxygenSaturation ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@Temperature", SqlDbType.Float) { Value = (object?)req.Temperature ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@Weight", SqlDbType.Float) { Value = (object?)req.Weight ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@HeartRate", SqlDbType.Int) { Value = (object?)req.HeartRate ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@RecordedAt", SqlDbType.DateTime) { Value = recordedAt });
 
-        return ServiceResult<VitalSignDto>.Ok(new VitalSignDto(
-            vital.RecordedAt,
-            "Staff",
-            vital.BloodPressure,
-            vital.OxygenSaturation,
-            vital.Temperature,
-            vital.Weight,
-            vital.HeartRate,
-            vital.RecordedBy,
-            staffName,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null));
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct))
+                {
+                    return ServiceResult<VitalSignDto>.ValidationFailed(
+                        "Stored procedure did not return vital signs output.");
+                }
+
+                var recordedAtVal = reader.GetDateTime(reader.GetOrdinal("RecordedAt"));
+                var bloodPressure = reader.IsDBNull(reader.GetOrdinal("BloodPressure")) ? null : reader.GetString(reader.GetOrdinal("BloodPressure"));
+                var oxygenSaturation = reader.IsDBNull(reader.GetOrdinal("OxygenSaturation")) ? (double?)null : reader.GetDouble(reader.GetOrdinal("OxygenSaturation"));
+                var temperature = reader.IsDBNull(reader.GetOrdinal("Temperature")) ? (double?)null : reader.GetDouble(reader.GetOrdinal("Temperature"));
+                var weight = reader.IsDBNull(reader.GetOrdinal("Weight")) ? (double?)null : reader.GetDouble(reader.GetOrdinal("Weight"));
+                var heartRate = reader.IsDBNull(reader.GetOrdinal("HeartRate")) ? (int?)null : reader.GetInt32(reader.GetOrdinal("HeartRate"));
+                var recordedById = reader.IsDBNull(reader.GetOrdinal("RecordedBy")) ? null : reader.GetString(reader.GetOrdinal("RecordedBy"));
+
+                await reader.DisposeAsync();
+
+                string? recordedByName = null;
+                if (!string.IsNullOrWhiteSpace(recordedById))
+                {
+                    var person = await db.People.AsNoTracking()
+                        .Where(p => p.NationalId == recordedById)
+                        .Select(p => new { p.FirstName, p.MiddleName, p.LastName })
+                        .FirstOrDefaultAsync(ct);
+                    if (person is not null)
+                        recordedByName = DomainHelpers.BuildFullName(person.FirstName, person.MiddleName, person.LastName);
+                }
+
+                var dto = new VitalSignDto(
+                    recordedAtVal,
+                    "Staff",
+                    bloodPressure,
+                    oxygenSaturation,
+                    temperature,
+                    weight,
+                    heartRate,
+                    recordedById,
+                    recordedByName,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+
+                return ServiceResult<VitalSignDto>.Ok(dto);
+            }
+            finally
+            {
+                if (shouldClose)
+                    await db.Database.CloseConnectionAsync();
+            }
+        }
+        catch (SqlException ex) when (ex.Number is >= 50030 and <= 50038)
+        {
+            var err = ex.Number switch
+            {
+                50036 or 50037 => ServiceError.NotFound,
+                50038 => ServiceError.Conflict,
+                _ => ServiceError.ValidationFailed
+            };
+            return ServiceResult<VitalSignDto>.Fail(err, ex.Message);
+        }
     }
 
     public async Task<ServiceResult<IReadOnlyList<PatientSearchItemDto>>> SearchPatientsAsync(
@@ -437,49 +483,95 @@ public class StaffService(AppDbContext db)
         if (staffCheck is not null)
             return ServiceResult<TestOrderResultDto>.FromError(staffCheck);
 
-        var order = await db.TestOrders
-            .Include(t => t.Test)
-            .FirstOrDefaultAsync(t => t.RecordId == recordId && t.OrderNo == orderNo, ct);
-
-        if (order is null)
-            return ServiceResult<TestOrderResultDto>.NotFound("Test order not found.");
-
-        if (string.Equals(order.OrderStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
-            return ServiceResult<TestOrderResultDto>.ValidationFailed("Cannot upload results for a cancelled test order.");
-
-        var nextStatus = MediTrackConstants.TestOrderStatus.Completed;
-        if (!string.IsNullOrWhiteSpace(req.OrderStatus))
+        try
         {
-            if (!DomainHelpers.TryNormalizeStatus(req.OrderStatus, MediTrackConstants.TestOrderStatus.StaffAllowed, out nextStatus))
-                return ServiceResult<TestOrderResultDto>.ValidationFailed("OrderStatus must be one of: Pending, Sample Collected, In Progress, Completed.");
+            var conn = db.Database.GetDbConnection();
+            var shouldClose = conn.State != ConnectionState.Open;
+            if (shouldClose)
+                await db.Database.OpenConnectionAsync(ct);
+
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                cmd.CommandText = "dbo.sp_UploadTestResult";
+                cmd.CommandType = CommandType.StoredProcedure;
+
+                cmd.Parameters.Add(new SqlParameter("@OrderNo", SqlDbType.VarChar, 20) { Value = orderNo.Trim() });
+                cmd.Parameters.Add(new SqlParameter("@RecordId", SqlDbType.VarChar, 50) { Value = recordId.Trim() });
+                cmd.Parameters.Add(new SqlParameter("@ResultValue", SqlDbType.VarChar, 50) { Value = req.ResultValue.Trim() });
+                cmd.Parameters.Add(new SqlParameter("@ResultNotes", SqlDbType.VarChar, 120) { Value = (object?)DomainHelpers.TrimOrNull(req.ResultNotes) ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@PerformedBy", SqlDbType.VarChar, 20) { Value = (object?)staffNationalId ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@ResultUploadDate", SqlDbType.DateTime) { Value = DBNull.Value });
+
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct))
+                {
+                    return ServiceResult<TestOrderResultDto>.ValidationFailed(
+                        "Stored procedure did not return test result output.");
+                }
+
+                var outOrderNo = reader.GetString(reader.GetOrdinal("OrderNo"));
+                var outRecordId = reader.GetString(reader.GetOrdinal("RecordId"));
+                var outTestId = reader.GetString(reader.GetOrdinal("TestId"));
+                var outTestName = reader.GetString(reader.GetOrdinal("TestName"));
+                var outNormalRange = reader.GetString(reader.GetOrdinal("NormalRange"));
+                var outOrderStatus = reader.GetString(reader.GetOrdinal("OrderStatus"));
+                var outOrderDate = reader.GetDateTime(reader.GetOrdinal("OrderDate"));
+                var outResultValue = reader.IsDBNull(reader.GetOrdinal("ResultValue")) ? null : reader.GetString(reader.GetOrdinal("ResultValue"));
+                var outResultNotes = reader.IsDBNull(reader.GetOrdinal("ResultNotes")) ? null : reader.GetString(reader.GetOrdinal("ResultNotes"));
+                var outResultUploadDate = reader.IsDBNull(reader.GetOrdinal("ResultUploadDate")) ? (DateTime?)null : reader.GetDateTime(reader.GetOrdinal("ResultUploadDate"));
+                var outPerformedBy = reader.IsDBNull(reader.GetOrdinal("PerformedBy")) ? null : reader.GetString(reader.GetOrdinal("PerformedBy"));
+
+                await reader.DisposeAsync();
+
+                var testMeta = await db.DiagnosticTests.AsNoTracking()
+                    .Where(t => t.TestId == outTestId)
+                    .Select(t => new { t.Category, t.SampleType })
+                    .FirstOrDefaultAsync(ct);
+
+                string? performedByName = null;
+                if (!string.IsNullOrWhiteSpace(outPerformedBy))
+                {
+                    var performer = await db.People.AsNoTracking()
+                        .Where(p => p.NationalId == outPerformedBy)
+                        .Select(p => new { p.FirstName, p.MiddleName, p.LastName })
+                        .FirstOrDefaultAsync(ct);
+                    if (performer is not null)
+                        performedByName = DomainHelpers.BuildFullName(performer.FirstName, performer.MiddleName, performer.LastName);
+                }
+
+                var dto = new TestOrderResultDto(
+                    outOrderNo,
+                    outRecordId,
+                    outTestId,
+                    outTestName,
+                    testMeta?.Category ?? string.Empty,
+                    testMeta?.SampleType ?? string.Empty,
+                    outNormalRange,
+                    outOrderStatus,
+                    outOrderDate,
+                    outResultValue,
+                    outResultNotes,
+                    outResultUploadDate,
+                    outPerformedBy,
+                    performedByName);
+
+                return ServiceResult<TestOrderResultDto>.Ok(dto);
+            }
+            finally
+            {
+                if (shouldClose)
+                    await db.Database.CloseConnectionAsync();
+            }
         }
-
-        order.ResultValue = req.ResultValue.Trim();
-        order.ResultNotes = DomainHelpers.TrimOrNull(req.ResultNotes);
-        order.ResultUploadDate = DateTime.UtcNow;
-        order.PerformedBy = staffNationalId;
-        order.OrderStatus = nextStatus;
-
-        await db.SaveChangesAsync(ct);
-
-        var staffPerson = await db.People.AsNoTracking().FirstOrDefaultAsync(p => p.NationalId == staffNationalId, ct);
-        var staffName = staffPerson is not null ? DomainHelpers.BuildFullName(staffPerson) : null;
-
-        return ServiceResult<TestOrderResultDto>.Ok(new TestOrderResultDto(
-            order.OrderNo,
-            order.RecordId,
-            order.TestId,
-            order.Test.TestName,
-            order.Test.Category,
-            order.Test.SampleType,
-            order.Test.NormalRange,
-            order.OrderStatus,
-            order.OrderDate,
-            order.ResultValue,
-            order.ResultNotes,
-            order.ResultUploadDate,
-            order.PerformedBy,
-            staffName));
+        catch (SqlException ex) when (ex.Number is >= 50040 and <= 50046)
+        {
+            var err = ex.Number is 50043 or 50044
+                ? ServiceError.NotFound
+                : ServiceError.ValidationFailed;
+            return ServiceResult<TestOrderResultDto>.Fail(err, ex.Message);
+        }
     }
 
     public async Task<ServiceResult<IReadOnlyList<StaffActivePrescriptionDto>>> GetActivePrescriptionsAsync(

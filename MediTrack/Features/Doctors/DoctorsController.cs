@@ -60,6 +60,12 @@ public class DoctorsController(
         CancellationToken ct) =>
         Map(await doctorService.UpdateAppointmentStatusAsync(CurrentNationalId, appointmentId, req, ct), "Appointment status updated.");
 
+    [HttpPost("consultations/complete")]
+    public async Task<IActionResult> CompleteConsultation(
+        CompleteConsultationRequest req,
+        CancellationToken ct) =>
+        Map(await doctorService.CompleteConsultationAsync(CurrentNationalId, req, ct), StatusCodes.Status201Created);
+
     [HttpGet("patients")]
     public async Task<IActionResult> SearchPatients([FromQuery] string? search, CancellationToken ct) =>
         Map(await doctorService.SearchPatientsAsync(CurrentNationalId, search, ct));

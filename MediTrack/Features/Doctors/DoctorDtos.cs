@@ -426,3 +426,44 @@ public record EmergencyAdmissionResultDto(
     DateTime AdmissionDate,
     int? RoomBedNo,
     long? DispatchId);
+
+public record CompleteConsultationTestOrderRequest(
+    [Required, StringLength(50)] string TestId,
+    DateTime? OrderDate);
+
+public record CompleteConsultationPrescriptionRequest(
+    [Required, StringLength(50)] string MedicationName,
+    [Range(0.001, double.MaxValue)] double Dosage,
+    [Required, StringLength(50)] string Frequency,
+    [Required, StringLength(50)] string Duration,
+    [Range(1, int.MaxValue)] int Quantity,
+    [StringLength(50)] string? RxStatus);
+
+public record CompleteConsultationRequest(
+    [Range(1, long.MaxValue)] long AppointmentId,
+    DateTime? RecordDate,
+    [Required, StringLength(500)] string Diagnosis,
+    [StringLength(500)] string? Notes,
+    IReadOnlyList<string>? Symptoms,
+    IReadOnlyList<CompleteConsultationTestOrderRequest>? TestOrders,
+    IReadOnlyList<CompleteConsultationPrescriptionRequest>? Prescriptions) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Symptoms is not null)
+        {
+            foreach (var s in Symptoms)
+            {
+                if (!string.IsNullOrWhiteSpace(s) && s.Trim().Length > 100)
+                    yield return new ValidationResult("Each symptom cannot exceed 100 characters.", [nameof(Symptoms)]);
+            }
+        }
+    }
+}
+
+public record CompleteConsultationResponse(
+    long AppointmentId,
+    string ApptStatus,
+    MedicalRecordResponse MedicalRecord,
+    IReadOnlyList<TestOrderResultDto> TestOrders,
+    IReadOnlyList<DoctorPrescriptionDto> Prescriptions);

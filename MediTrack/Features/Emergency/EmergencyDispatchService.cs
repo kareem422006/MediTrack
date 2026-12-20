@@ -179,7 +179,18 @@ public class EmergencyDispatchService(AppDbContext db)
                 return ServiceResult<EmergencyAdmissionDto>.Conflict("Target admission is already linked to another dispatch.");
 
             existing.DispatchId = dispatchId;
-            if (req.RoomBedNo is int bed) existing.RoomBedNo = bed;
+            if (req.RoomBedNo is int bed && bed != existing.RoomBedNo)
+            {
+                var bedOccupied = await db.Admissions.AnyAsync(a =>
+                    a.AdmissionId != existing.AdmissionId &&
+                    a.RoomBedNo == bed &&
+                    a.DischargeDate == null &&
+                    a.AdmissionStatus != MediTrackConstants.AdmissionStatus.Discharged &&
+                    a.AdmissionStatus != MediTrackConstants.AdmissionStatus.Cancelled, ct);
+                if (bedOccupied)
+                    return ServiceResult<EmergencyAdmissionDto>.Conflict($"Room/bed {bed} is currently occupied.");
+                existing.RoomBedNo = bed;
+            }
             admission = existing;
         }
         else
@@ -187,6 +198,17 @@ public class EmergencyDispatchService(AppDbContext db)
             var doctorId = req.AdmittingDoctorNationalId!.Trim();
             if (!await db.Doctors.AnyAsync(d => d.NationalId == doctorId, ct))
                 return ServiceResult<EmergencyAdmissionDto>.NotFound("Admitting doctor not found.");
+
+            if (req.RoomBedNo is int bed)
+            {
+                var bedOccupied = await db.Admissions.AnyAsync(a =>
+                    a.RoomBedNo == bed &&
+                    a.DischargeDate == null &&
+                    a.AdmissionStatus != MediTrackConstants.AdmissionStatus.Discharged &&
+                    a.AdmissionStatus != MediTrackConstants.AdmissionStatus.Cancelled, ct);
+                if (bedOccupied)
+                    return ServiceResult<EmergencyAdmissionDto>.Conflict($"Room/bed {bed} is currently occupied.");
+            }
 
             var now = DateTime.UtcNow;
             admission = new Admission

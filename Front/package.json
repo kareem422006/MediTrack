@@ -9,8 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test:unit": "vitest run",
-    "verify:docs": "node scripts/verify-docs-sync.mjs"
+    "test:unit": "vitest run"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.21",
